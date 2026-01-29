@@ -232,8 +232,6 @@
     iseed = 1                   ! seeds (only used if from restart), 1=seeds everywhere, 2=seed dispersal
     seed_pft_min = 0.1          ! minimum pft fraction needed to seed neighbouring cells (only if iseed==2)
     gamma_down = 0.             ! photosynthesis down-regulation parameter for high CO2, Arora and Scinocca 2016 eq. 11/12; 0.=no downregulation
-    lai_min = 1 1 0.1 0.1 1     ! minimum leaf area index for each PFT [m2/m2]
-    lai_max = 8. 6. 3. 4. 3     ! maximum leaf area index for each PFT [m2/m2]
     c_lambda_co2 = 0.5          ! factor for lai dependence of NPP fraction used for spatial expansion. 0=constant lai_max, >0 CO2 adjusted lai_max
     lambda_min = 0.1            ! minimum fraction of NPP used for spatial expansion []
     lambda_max = 0.9            ! maximum fraction of NPP used for spatial expansion []
@@ -241,28 +239,14 @@
     delta_lai_conv = 1.e-10     ! critical LAI difference for convergence in iterative solver
     i_roots     = 2             ! param of vertical root distribution: 1..JULES, 2..Jackson, 3..CLM
     lroot_frac = T              ! adjust vertical root distribution so that all roots are in the active layer?
-    sla_bl  = 10.0              ! m2/(kg dry leaf), specific leaf area of broadleaf trees, TRY database
-    sla_nl  = 5.0               ! m2/(kg dry leaf), specific leaf area of needleleaf trees, TRY database
-    sla_c3  = 22.5              ! m2/(kg dry leaf), specific leaf area of C3 grass, TRY database
-    sla_c4  = 20.0              ! m2/(kg dry leaf), specific leaf area of C4 grass, TRY database
-    sla_sh  = 8.5               ! m2/(kg dry leaf), specific leaf area of shrubs, TRY database
-    gamma_dist_tree = 0.007     ! 1/yr, minimum disturbance rate for trees
-    gamma_dist_grass = 0.05     ! 1/yr, minimum disturbance rate for grass
-    gamma_dist_shrub = 0.02     ! 1/yr, minimum disturbance rate for shrubs 
     gamma_luc = 1.              ! 1/yr, disturbance rate for land use change
     gamma_ice = 0.              ! 1/yr, disturbance rate from presence of ice sheets in grid cell
     z_veg_std_crit = 100.       ! m, critical sub-grid topography standard deviation for disturbance rate from ice sheets
     tau_fire = 10.              ! yr, fire disturbance time scale
     theta_fire_crit = 0.2       ! m3/m3, critical soil moisture for fire, Thonicke 2001 ~0.15-0.2
     gamma_phen = 15.            ! days, leaf senescence time scale
-    t_base_phen = 5. 2. 0. 5. 2.! degC, base temperature for phenology
-    gdd5_phen = 0. 600. 0. 0. 900.  ! K, growing degree above 5 degC threshold for decidous
-    t_cmon_phen = 5. -30. 0. 0. -40. ! degC, threshold coldest month temperature for decidous
-    t_cmon_min = -17. -999. -999. 15.5 -999. ! degC, minimum coldest month temperature for establishment
-    t_cmon_max = 999. -5. 999. 999. 999.    ! degC, maximum coldest month temperature for establishment
     sai_scale    = 0.1          ! scale factor for calculation of stem area index from balanced leaf are index
     veg_h_min = 0.3             ! m, minimum height of vegetation
-    hveg_z0_scale = 0.06 0.06 0.12 0.12 0.12         ! scaling from vegetation height to roughness length
     f_lit_to_ice = 1.           ! fraction of vegetation carbon beeing buried under ice when ice sheets are expanding
 
     i_deforest = 0              ! deforestation experiments:
@@ -272,6 +256,47 @@
                                 ! 3 .. conversion of forests to shrubland
                                 ! 4 .. conversion of grasslands to bare soil/desert
 
+    !PFT-specific parameters
+    !        BL NL C3 C4 SH
+    lai_min = 1 1 0.1 0.1 1			! minimum leaf area index for each PFT [m2/m2]
+    lai_max = 8. 6. 3. 4. 3     		! maximum leaf area index for each PFT [m2/m2]
+    sla  = 10.0 5.0 22.5 20.0 8.5		! m2/(kg dry leaf), specific leaf area of shrubs, TRY database
+    gamma_dist_tree = 0.007			! 1/yr, minimum disturbance rate for trees
+    gamma_dist_grass = 0.05     		! 1/yr, minimum disturbance rate for grass
+    gamma_dist_shrub = 0.02     		! 1/yr, minimum disturbance rate for shrubs 
+    t_base_phen = 5. 2. 0. 5. 2.		! degC, base temperature for phenology
+    gdd5_phen = 0. 600. 0. 0. 900.  		! K, growing degree above 5 degC threshold for decidous
+    gdd5_min   = 1200. 350. 0. 0. 0. 		! minimum gdd(5°C) for establishment, LJ
+    ramp = 300 200 50 100 100 			! LPJ, gdd when full leaf
+    t_cmon_phen = 5. -30. 0. 0. -40. 		! degC, threshold coldest month temperature for decidous
+    t_cmon_min = -17. -999. -999. 15.5 -999. 	! degC, minimum coldest month temperature for establishment
+    t_cmon_max = 999. -5. 999. 999. 999.    	! degC, maximum coldest month temperature for establishment
+    hveg_z0_scale = 0.06 0.06 0.12 0.12 0.12	! scaling from vegetation height to roughness length
+    i_c4 = 0 0 0 1 0	      	   		! determines if PFT is C3 (i_c4=0) or C4 (i_c4=1) plant 
+    t_co2_low = -4.0 -4.0 -4.0 6.0 -4.0
+    t_co2_high= 55.0 42.0 45.0 55.0 40.0
+    t_photos_low = 20.0 15.0 10.0 20.0 10.0
+    t_photos_high = 30.0 30.0 30.0 45.0 30.0	! high temperature for photosynthesis
+    g_min = 0.5 0.3 0.5 0.5 0.5	   		! minimum stomatal conductance [mm/s]
+    g1    = 4. 2.3 3 1.6 4.2  			! parameter in optimal stomatal conductance model, Lin2015 [kPa^(0.5)], only used if i_ci=1
+    beta  = 150 150 150 150 150  		! parameter in least cost optimality model, Lavergne 2020 [], only used if i_ci=2
+    flnr = 0.08 0.06 0.15 0.09 0.08  		! ratio of Nitrogen in Rubisco, CLM 4.5, Table 8.1 [gNinRub/gN]
+    gamma_leaf = 0.7 0.3 1. 2. 0.5 		! leaf turnover rate [1/yr]
+    gamma_root = 0.15 0.15 0.3 0.5 0.3		! root turnover rate from Gill 2000 [1/yr]
+    gamma_stem = 0.00 0.005 0.1 0.1 0.1		! stem turnover rate [1/yr]
+    alb_can_vis_dir = 0.04 0.04 0.04 0.03 0.04  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
+    alb_can_vis_dif = 0.05 0.05 0.05 0.04 0.05  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
+    alb_can_nir_dir = 0.26 0.23 0.27 0.24 0.2   ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
+    alb_can_nir_dif = 0.28 0.25 0.31 0.28 0.2   ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
+    alb_can_vis_dir_snow = 0.45 0.4 0.70 0.70 0.6    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
+    alb_can_vis_dif_snow = 0.45 0.4 0.70 0.70 0.6    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
+    alb_can_nir_dir_snow = 0.35 0.3 0.48 0.48 0.4    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
+    alb_can_nir_dif_snow = 0.35 0.3 0.48 0.48 0.4    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
+    root_jules = 3 1 0.5 0.5 0.5   		! JULES, Clark 2011, only used if i_roots=1
+    root_jackson = 0.965 0.95 0.95 0.95 0.97    ! beta factor in root distribution from Jackson 1996, only used if i_roots=2
+    root_clm1 = 6.5 7. 11. 11. 7.  		! CLM root parameters from Zeng 2001, only used if i_roots = 3
+    root_clm2 = 1.5 2. 2. 2. 1.5 		! CLM root parameters from Zeng 2001, only used if i_roots = 3
+    
     !------------------------------------------------------------------------------------
     ! weathering
     !------------------------------------------------------------------------------------
