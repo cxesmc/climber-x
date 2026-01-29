@@ -57,6 +57,7 @@ module lnd_params
   logical :: l_diurnal_cycle
   logical :: l_neutral
   real(wp) :: sw_par_frac    ! fraction of SW down radiation which is PAR
+  real(wp) :: O2       ! O2 concentration in air (%)
   integer :: i_ci
   integer :: i_beta
   integer :: i_vcmax
@@ -792,6 +793,7 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","topo_exp",dust_par%topo_exp)
 
     call nml_read(filename,"lnd_par","sw_par_frac",sw_par_frac)
+    call nml_read(filename,"lnd_par","O2",O2)
 
     call nml_read(filename,"lnd_par","i_ci",i_ci)
     call nml_read(filename,"lnd_par","i_beta",i_beta)

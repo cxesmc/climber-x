@@ -29,7 +29,7 @@ module photosynthesis_mod
   use timer, only : sec_day, day_year, time_soy_lnd, time_eoy_lnd
   use constants, only : e_sat_w, q_to_e, T0
   use lnd_grid, only : nsurf, npft, nveg, nl, flag_tree, flag_veg
-  use lnd_params, only : i_ci, i_beta, i_vcmax, i_disc, veg_par, pft_par, sw_par_frac
+  use lnd_params, only : i_ci, i_beta, i_vcmax, i_disc, veg_par, pft_par, sw_par_frac, O2
 
   real(wp), parameter :: alpha_c3 = 0.08_wp
   real(wp), parameter :: alpha_c4 = 0.053_wp
@@ -37,9 +37,6 @@ module photosynthesis_mod
   real(wp), parameter :: a_c4 = 0.02_wp       ! leaf respiration as fraction of vmax for C4 plants 
   real(wp), parameter :: ne_c3 = 8.e-4_wp     ! molCO2 m−2 s−1 kg C (kg N)−1
   real(wp), parameter :: ne_c4 = 4.e-4_wp     ! molCO2 m−2 s−1 kg C (kg N)−1
-
-  real(wp), parameter :: O2 = 20.9_wp      ! O2 concentration in air (%)
-
   real(wp), parameter :: thetar = 0.7_wp 
 
   real(wp), parameter :: q10ko  = 1.2_wp    ! q10 for temperature-sensitive parameter ko 

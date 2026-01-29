@@ -132,6 +132,7 @@
     ! photosynthesis params
     !------------------------------------------------------------------------------------
     sw_par_frac = 0.5           ! fraction of SW down radiation which is PAR 
+    O2 = 20.9      		! O2 concentration in air (%)
     i_ci = 2                    ! parameterisation of ci/ca ratio; 1..Medlyn 2011 optimality, 2..Prentice 2014 optimality
     i_beta = 1                  ! beta parameter for Prentice 2014 optimality (i_ci==2); 0..constant, 1..soil moisture dependence
     i_vcmax = 2                 ! parameterisation of Vcmax; 1.. LPJ strong optimality after HaxeltinePrentice 1996, 2..CLM temperature-dependent
