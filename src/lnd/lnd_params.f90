@@ -324,6 +324,7 @@ module lnd_params
     real(wp), dimension(npft) :: beta  != (/150._wp,150._wp,150._wp,150._wp,150._wp/)  !! parameter in least cost optimality model, Lavergne 2020 []
     real(wp), dimension(npft) :: photos_k1, photos_k2, photos_k3
     real(wp), dimension(npft) :: flnr != (/0.08,0.06,0.15,0.09,0.08/)  !!  CLM 4.5, Table 8.1 [gNinRub/gN]
+    real(wp), dimension(npft) :: cn_ratio != (/25._wp,25._wp,25._wp,25._wp,25._wp/) !! carbon to nitrogen ratio in leaves [gC/gN]
     ! vegetation dynamics parameters
     real(wp), dimension(npft) :: gamma_leaf != (/0.7_wp,0.3_wp,1._wp,2._wp,0.5_wp/)/sec_year !! leaf turnover rate [1/s]
     real(wp), dimension(npft) :: gamma_root != (/0.15_wp, 0.15_wp, 0.3_wp, 0.5_wp, 0.3_wp/)/sec_year !! root turnover rate from Gill 2000 [1/s]
@@ -851,6 +852,7 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","g1",pft_par%g1)
     call nml_read(filename,"lnd_par","beta",pft_par%beta)
     call nml_read(filename,"lnd_par","flnr",pft_par%flnr)
+    call nml_read(filename,"lnd_par","cn_ratio",pft_par%cn_ratio)
     call nml_read(filename,"lnd_par","gamma_leaf",pft_par%gamma_leaf)
     pft_par%gamma_leaf = pft_par%gamma_leaf/sec_year !convert from [1/s] to [1/yr]
     call nml_read(filename,"lnd_par","gamma_root",pft_par%gamma_root)

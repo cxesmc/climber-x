@@ -215,7 +215,7 @@ contains
             else if (i_vcmax.eq.2) then
               ! CLM 4.5, eq. 8.17
               ! Vc,max at 25°C, molCO2/m2/s
-              vm25 = 1._wp/(25._wp*pft_par%sla(n)*1.e-3_wp)*pft_par%flnr(n)*7.16_wp*60._wp *1.e-6_wp
+              vm25 = 1._wp/(pft_par%cn_ratio(n)*pft_par%sla(n)*1.e-3_wp)*pft_par%flnr(n)*7.16_wp*60._wp *1.e-6_wp
               vm = tstress*vm25*2._wp**(0.1_wp*(tleaf-25._wp))
               ! convert to gC/m2/d
               vm = vm * sec_day*cmass

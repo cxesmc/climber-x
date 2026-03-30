@@ -282,6 +282,7 @@
     g1    = 4. 2.3 3 1.6 4.2  			! parameter in optimal stomatal conductance model, Lin2015 [kPa^(0.5)], only used if i_ci=1
     beta  = 150 150 150 150 150  		! parameter in least cost optimality model, Lavergne 2020 [], only used if i_ci=2
     flnr = 0.08 0.06 0.15 0.09 0.08  		! ratio of Nitrogen in Rubisco, CLM 4.5, Table 8.1 [gNinRub/gN]
+    cn_ratio = 25. 25. 25. 25. 25.		! ratio of carbon to nitrogen in leaves [gC/gN]
     gamma_leaf = 0.7 0.3 1. 2. 0.5 		! leaf turnover rate [1/yr]
     gamma_root = 0.15 0.15 0.3 0.5 0.3		! root turnover rate from Gill 2000 [1/yr]
     gamma_stem = 0.00 0.005 0.1 0.1 0.1		! stem turnover rate [1/yr]
