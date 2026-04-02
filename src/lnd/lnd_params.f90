@@ -66,6 +66,7 @@ module lnd_params
   integer :: i_racan
   real(wp) :: p_cdense
   integer :: i_roots
+  integer :: i_photodrought ! soil-moisture limiting factor on photosynthesis 0: original PALADYN formulation, 1: PFT dependent following White 2020 Paleo-BGC
 
   character (len=256) :: lithology_uhh_file
   character (len=256) :: lithology_gemco2_file
@@ -311,7 +312,7 @@ module lnd_params
     ! bioclimatic limits
     real(wp), dimension(npft) :: t_cmon_min != (/ -17._wp ,-999._wp, -999._wp , 15.5_wp , -999.0_wp /) ! °C, minimum coldest month temperature, LPJ
     real(wp), dimension(npft) :: t_cmon_max != (/ 999._wp ,-5._wp, 15.5_wp , 999._wp , 999.0_wp /) ! °C, maximum coldest month temperature, LJ
-    real(wp), dimension(npft) :: gdd5_min   = (/ 1200._wp , 350._wp , 0._wp , 0._wp , 0._wp /) ! minimum gdd(5°C) for establishment, LJ
+    real(wp), dimension(npft) :: gdd5_min  ! = (/ 1200._wp , 350._wp , 0._wp , 0._wp , 0._wp /) ! minimum gdd(5°C) for establishment, LJ
     ! photosynthesis parameters
     integer, dimension(npft)          :: i_c4!                  = (/ 0   , 0   , 0   , 1   , 0   /) 
     real(wp), dimension(npft) :: t_co2_low             != (/-4.0_wp , -4.0_wp, -4.0_wp,  6.0_wp, -4.0_wp/)
@@ -335,12 +336,16 @@ module lnd_params
     real(wp), dimension(npft) :: lai_max !! maximum leaf area index [m2/m2]
     real(wp), dimension(npft) :: sla    !! specific leaf area, TRY 2011 [m2/(kg dry leaf) * (kg dry leaf)/kgC = m2/kgC]
     !real(wp), dimension(npft) :: awl = (/2._wp,2._wp,0.01_wp,0.01_wp,0.5_wp/) !! allometric coefficient, modified from Cox 2001 to account for bwl=1 [kgC/m2,]
-    real(wp), dimension(npft) :: awl = (/0.65_wp,0.65_wp,0.005_wp,0.005_wp,0.3_wp/) !! allometric coefficient, Cox 2001 for bwl=5/3 [kgC/m2,]
+    real(wp), dimension(npft) :: awl != (/0.65_wp,0.65_wp,0.005_wp,0.005_wp,0.3_wp/) !! allometric coefficient, Cox 2001 for bwl=5/3 [kgC/m2,]
     real(wp) :: bwl = 5._wp/3._wp !! allometric coefficient, Cox 2001, bwl=5/3 
-    real(wp), dimension(npft) :: aws = (/10._wp,10._wp,1._wp,1._wp,5._wp/) !! ratio of total to respiring stem carbon, Cox 2001 []
-    real(wp), dimension(npft) :: awh = (/3.5_wp,6._wp,0.15_wp,0.17_wp,1._wp/) !! factor relating plant height to balanced LAI, derived from fitting TRY plant heights to LAI []
+    real(wp), dimension(npft) :: aws != (/10._wp,10._wp,1._wp,1._wp,5._wp/) !! ratio of total to respiring stem carbon, Cox 2001 []
+    real(wp), dimension(npft) :: awh != (/3.5_wp,6._wp,0.15_wp,0.17_wp,1._wp/) !! factor relating plant height to balanced LAI, derived from fitting TRY plant heights to LAI []
     real(wp), dimension(npft) :: hveg_z0_scale
-
+    real(wp), dimension(npft) :: kl_min ! minimum leave conductance White 2020 Paleo-BGC [mol/(s m2 Pa)]
+    real(wp), dimension(npft) :: kl_max ! maximum leave conductance White 2020 Paleo-BGC [mol/(s m2 Pa)]
+    real(wp), dimension(npft) :: psi_c ! cavitation water potential (Matthaeus 2022 Stems matter) [Pa]
+    
+    
   end type
   type(pft_par_type) :: pft_par
 
@@ -800,7 +805,8 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","i_beta",i_beta)
     call nml_read(filename,"lnd_par","i_vcmax",i_vcmax)
     call nml_read(filename,"lnd_par","i_disc",i_disc)
-
+    call nml_read(filename,"lnd_par","i_photodrought",i_photodrought)
+    
     call nml_read(filename,"lnd_par","sla",pft_par%sla)
     ! convert from m2/(kg dry leaf) to m2/kgC
     do n=1,npft
@@ -869,7 +875,17 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","alb_can_nir_dir_snow",pft_par%alb_can_nir_dir_snow)
     call nml_read(filename,"lnd_par","alb_can_nir_dif_snow",pft_par%alb_can_nir_dif_snow)
 
+    call nml_read(filename,"lnd_par","root_jules",pft_par%root_jules)
     call nml_read(filename,"lnd_par","root_jackson",pft_par%root_jackson)
+    call nml_read(filename,"lnd_par","root_clm1",pft_par%root_clm1)
+    call nml_read(filename,"lnd_par","root_clm2",pft_par%root_clm2)
+    call nml_read(filename,"lnd_par","awl",pft_par%awl)
+    call nml_read(filename,"lnd_par","aws",pft_par%aws)
+    call nml_read(filename,"lnd_par","awh",pft_par%awh)
+    call nml_read(filename,"lnd_par","kl_min",pft_par%kl_min)
+    call nml_read(filename,"lnd_par","kl_max",pft_par%kl_max)
+    call nml_read(filename,"lnd_par","psi_c",pft_par%psi_c)
+    
 
     call nml_read(filename,"lnd_par","hveg_z0_scale",pft_par%hveg_z0_scale)
     call nml_read(filename,"lnd_par","i_c4",pft_par%i_c4)

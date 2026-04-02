@@ -137,7 +137,7 @@
     i_beta = 1                  ! beta parameter for Prentice 2014 optimality (i_ci==2); 0..constant, 1..soil moisture dependence
     i_vcmax = 2                 ! parameterisation of Vcmax; 1.. LPJ strong optimality after HaxeltinePrentice 1996, 2..CLM temperature-dependent
     i_disc = 2                  ! isotopic discrimination parameterisation; 
-
+    i_photodrought = 0		! soil-moisture limiting factor on photosynthesis; 0 .. original PALADYN formulation, 1 .. PFT dependent following White 2020 Paleo-BGC
     !------------------------------------------------------------------------------------
     ! soil respiration params
     !------------------------------------------------------------------------------------
@@ -298,7 +298,13 @@
     root_jackson = 0.965 0.95 0.95 0.95 0.97    ! beta factor in root distribution from Jackson 1996, only used if i_roots=2
     root_clm1 = 6.5 7. 11. 11. 7.  		! CLM root parameters from Zeng 2001, only used if i_roots = 3
     root_clm2 = 1.5 2. 2. 2. 1.5 		! CLM root parameters from Zeng 2001, only used if i_roots = 3
-    
+    awl = 0.65 0.65 0.005 0.005 0.3 		! allometric coefficient, Cox 2001 for bwl=5/3 [kgC/m2,]
+    aws = 10 10 1 1 5 	  			! ratio of total to respiring stem carbon, Cox 2001 []
+    awh = 3.5 6 0.15 0.17 1 			! factor relating plant height to balanced LAI, derived from fitting TRY plant heights to LAI []
+    kl_min = 0 0 0 0 0 	  			! minimum leave conductance (White 2020 Paleo-BGC) [mol/(s m2 Pa)]
+    kl_max = 0 0 0 0 0 	  			! maximum leave conductance (White 2020 Paleo-BGC) [mol/(s m2 Pa)]
+    psi_c = 0 0 0 0 0				! cavitation water potential (Matthaeus 2022 Stems matter) [Pa]
+
     !------------------------------------------------------------------------------------
     ! weathering
     !------------------------------------------------------------------------------------
