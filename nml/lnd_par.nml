@@ -285,7 +285,7 @@
     cn_ratio = 25. 25. 25. 25. 25.		! ratio of carbon to nitrogen in leaves [gC/gN]
     gamma_leaf = 0.7 0.3 1. 2. 0.5 		! leaf turnover rate [1/yr]
     gamma_root = 0.15 0.15 0.3 0.5 0.3		! root turnover rate from Gill 2000 [1/yr]
-    gamma_stem = 0.00 0.005 0.1 0.1 0.1		! stem turnover rate [1/yr]
+    gamma_stem = 0.005 0.005 0.1 0.1 0.1	! stem turnover rate [1/yr]
     alb_can_vis_dir = 0.04 0.04 0.04 0.03 0.04  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
     alb_can_vis_dif = 0.05 0.05 0.05 0.04 0.05  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
     alb_can_nir_dir = 0.26 0.23 0.27 0.24 0.2   ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified

@@ -29,7 +29,7 @@ module lnd_params
   use ncio
   use timer, only : dt_lnd, nmon_year, nday_year, sec_year, sec_day
   use control, only : out_dir
-  use lnd_grid, only : nx, ny, npft, nl, nsurf, z, z_int, lat
+  use lnd_grid, only : nx, ny, npft, ntrees, ngrass, nshrub, nl, nsurf, z, z_int, lat
   use lnd_grid, only : flag_tree, flag_grass, flag_shrub
 
   implicit none
@@ -817,11 +817,16 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","gamma_dist_grass",gamma_dist_grass)
     call nml_read(filename,"lnd_par","gamma_dist_shrub",gamma_dist_shrub)
     ! convert from 1/yr to 1/s
-    pft_par%gamma_dist_min(1) = gamma_dist_tree/sec_year 
-    pft_par%gamma_dist_min(2) = gamma_dist_tree/sec_year
-    pft_par%gamma_dist_min(3) = gamma_dist_grass/sec_year
-    pft_par%gamma_dist_min(4) = gamma_dist_grass/sec_year
-    pft_par%gamma_dist_min(5) = gamma_dist_shrub/sec_year
+    do n=1,ntrees
+       pft_par%gamma_dist_min(n) = gamma_dist_tree/sec_year
+    end do
+    do n=ntrees+1,ntrees+ngrass
+       pft_par%gamma_dist_min(n) = gamma_dist_grass/sec_year
+    end do
+    do n=ntrees+ngrass+1,npft
+       pft_par%gamma_dist_min(n) = gamma_dist_shrub/sec_year
+    end do
+    
     call nml_read(filename,"lnd_par","gamma_luc",veg_par%gamma_luc)
     ! convert from 1/yr to 1/s
     veg_par%gamma_luc = veg_par%gamma_luc/sec_year
