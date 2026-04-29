@@ -352,17 +352,21 @@ contains
                psi_open = psi_s_max
                psi_close = max(psi_s_min, pft_par%psi_c(n)) ! cavitation water potential (Matthaeus 2022 Stems matter)
 
-               beta_at_psi_open = (psi_soil-psi_open) * (1.6* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
-               beta_at_psi_close = (psi_soil-psi_close) * (1.6* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
+               if (psi_close.lt.psi_open) then
+                  beta_at_psi_open = (psi_soil-psi_open) * (1.6* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
+                  beta_at_psi_close = (psi_soil-psi_close) * (1.6* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
 
-               if (beta_at_psi_open.gt.1._wp) then
-                  beta = 1
-               else if (beta_at_psi_close.lt.0._wp) then
-                  beta = 0
+                  if (beta_at_psi_open.gt.1._wp) then
+                     beta = 1
+                  else if (beta_at_psi_close.lt.0._wp) then
+                     beta = 0
+                  else
+                     beta = beta_at_psi_close / (1+beta_at_psi_close-beta_at_psi_open)
+                  endif
                else
-                  beta = beta_at_psi_close / (1+beta_at_psi_close-beta_at_psi_open)
-               endif
-             endif  
+                  beta=0
+               end if
+             endif
           endif
          
           ! apply soil moisture reduction factor beta
