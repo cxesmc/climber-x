@@ -335,15 +335,15 @@ contains
                beta = 0._wp
             else
                ! average soil water potential
-               psi_soil = -exp(sum(log(-psi))/nl)
-
+               psi_soil = sum(psi*root_frac(:,n))*1.0e4 !convert from m water depth to Pa
+               
                ! leaf mesophyll conductance k_leaf (eq. 7 White 2020)
                kl_psi_slope = (pft_par%kl_max(n) - pft_par%kl_min(n)) / (psi_s_max - psi_s_min)
-               kl_psi_intercept = pft_par%kl_max(n) - (kl_psi_slope * psi_open)
+               kl_psi_intercept = pft_par%kl_max(n) - (kl_psi_slope * psi_s_max)
 
-               if (psi_soil.le.psi_close) then
+               if (psi_soil.le.psi_s_min) then
                   k_leaf = pft_par%kl_min(n)
-               else if (psi_soil.ge.psi_open) then
+               else if (psi_soil.ge.psi_s_max) then
                   k_leaf = pft_par%kl_max(n)
                else
                   k_leaf = (kl_psi_slope * psi_soil) + kl_psi_intercept
@@ -353,22 +353,23 @@ contains
                psi_close = max(psi_s_min, pft_par%psi_c(n)) ! cavitation water potential (Matthaeus 2022 Stems matter)
 
                if (psi_close.lt.psi_open) then
-                  beta_at_psi_open = (psi_soil-psi_open) * (1.6* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
-                  beta_at_psi_close = (psi_soil-psi_close) * (1.6* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
+                  beta_at_psi_open = (psi_soil-psi_open) * (1.6_wp* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
+                  beta_at_psi_close = (psi_soil-psi_close) * (1.6_wp* adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)**(-1) *k_leaf*p/vpd
 
                   if (beta_at_psi_open.gt.1._wp) then
-                     beta = 1
+                     beta = 1._wp
                   else if (beta_at_psi_close.lt.0._wp) then
-                     beta = 0
+                     beta = 0._wp
                   else
                      beta = beta_at_psi_close / (1+beta_at_psi_close-beta_at_psi_open)
                   endif
                else
-                  beta=0
+                  beta=0._wp
                end if
-             endif
+            endif
           endif
-         
+
+          
           ! apply soil moisture reduction factor beta
           adt = adt * beta
           rd = rd * beta
