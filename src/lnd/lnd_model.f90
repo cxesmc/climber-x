@@ -775,7 +775,7 @@ contains
 
 
       if( time_eom_lnd ) then
-       call dynveg_par(lnd%disturbance,lnd%t2m_min_mon,lnd%gdd5,lnd%veg_c_above,lnd%theta_fire_cum,lnd%gamma_dist_cum)
+       call dynveg_par(lnd%disturbance,lnd%t2m_min_mon,lnd%gdd5,lnd%theta_w,lnd%root_frac,lnd%veg_c_above,lnd%theta_fire_cum,lnd%gamma_dist_cum)
       endif
 
       if( time_call_veg ) then

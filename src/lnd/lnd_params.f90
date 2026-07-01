@@ -313,6 +313,7 @@ module lnd_params
     real(wp), dimension(npft) :: t_cmon_min != (/ -17._wp ,-999._wp, -999._wp , 15.5_wp , -999.0_wp /) ! °C, minimum coldest month temperature, LPJ
     real(wp), dimension(npft) :: t_cmon_max != (/ 999._wp ,-5._wp, 15.5_wp , 999._wp , 999.0_wp /) ! °C, maximum coldest month temperature, LJ
     real(wp), dimension(npft) :: gdd5_min  ! = (/ 1200._wp , 350._wp , 0._wp , 0._wp , 0._wp /) ! minimum gdd(5°C) for establishment, LJ
+    real(wp), dimension(npft) :: theta_w_max ! m^3/m^3, maximum soil water content for establishment
     ! photosynthesis parameters
     integer, dimension(npft)          :: i_c4!                  = (/ 0   , 0   , 0   , 1   , 0   /) 
     real(wp), dimension(npft) :: t_co2_low             != (/-4.0_wp , -4.0_wp, -4.0_wp,  6.0_wp, -4.0_wp/)
@@ -854,6 +855,7 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","t_cmon_phen",pft_par%t_cmon_phen)
     call nml_read(filename,"lnd_par","t_cmon_min",pft_par%t_cmon_min)
     call nml_read(filename,"lnd_par","t_cmon_max",pft_par%t_cmon_max)
+    call nml_read(filename,"lnd_par","theta_w_max",pft_par%theta_w_max)
     call nml_read(filename,"lnd_par","t_co2_low",pft_par%t_co2_low)
     call nml_read(filename,"lnd_par","t_co2_high",pft_par%t_co2_high)
     call nml_read(filename,"lnd_par","t_photos_low",pft_par%t_photos_low)

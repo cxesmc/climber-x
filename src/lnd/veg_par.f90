@@ -213,13 +213,15 @@ contains
   !   Subroutine :  d y n v e g _ p a r
   !   Purpose    :  parameters for dynamic vegetation model
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine dynveg_par(disturbance,t2m_min_mon,gdd5,veg_c_above,theta_fire_cum,gamma_dist_cum)
+  subroutine dynveg_par(disturbance,t2m_min_mon,gdd5,theta_w,root_frac,veg_c_above,theta_fire_cum,gamma_dist_cum)
 
     implicit none
 
     real(wp), dimension(:), intent(in) :: disturbance
     real(wp), intent(in) :: t2m_min_mon
     real(wp), intent(in) :: gdd5
+    real(wp), dimension(:), intent(in) :: theta_w
+    real(wp), dimension(:,:), intent(in) :: root_frac
     real(wp), intent(in) :: veg_c_above
     real(wp), intent(inout) :: theta_fire_cum
     real(wp), dimension(:), intent(inout) :: gamma_dist_cum
@@ -236,7 +238,7 @@ contains
     theta_fire = theta_fire_cum / real(nday_mon,wp) ! monthly average
     do n=1,npft
       ! increased disturbance rate if outside bioclimatic limit
-      lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. (t2m_min_mon-T0).le.pft_par%t_cmon_max(n) .and. gdd5.ge.pft_par%gdd5_min(n)
+      lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. (t2m_min_mon-T0).le.pft_par%t_cmon_max(n) .and. gdd5.ge.pft_par%gdd5_min(n) .and. sum(theta_w(:)*root_frac(:,n)).le.pft_par%theta_w_max(n)
       if (.not.lim_bio) then
         fac_lim_bio = 100._wp
       else

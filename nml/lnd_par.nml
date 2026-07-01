@@ -272,6 +272,7 @@
     t_cmon_phen = 5. -30. 0. 0. -40. 		! degC, threshold coldest month temperature for decidous
     t_cmon_min = -17. -999. -999. 15.5 -999. 	! degC, minimum coldest month temperature for establishment
     t_cmon_max = 999. -5. 999. 999. 999.    	! degC, maximum coldest month temperature for establishment
+    theta_w_max = 1. 1. 1. 1. 1.    		! m^3/m^3, maximum soil water content for establishment
     hveg_z0_scale = 0.06 0.06 0.12 0.12 0.12	! scaling from vegetation height to roughness length
     i_c4 = 0 0 0 1 0	      	   		! determines if PFT is C3 (i_c4=0) or C4 (i_c4=1) plant 
     t_co2_low = -4.0 -4.0 -4.0 6.0 -4.0
