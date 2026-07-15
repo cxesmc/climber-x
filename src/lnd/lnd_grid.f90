@@ -30,6 +30,8 @@ module lnd_grid
 
   implicit none
 
+     integer :: i
+  
      integer,  parameter :: nx = ni
      integer,  parameter :: ny = nj
 
@@ -50,27 +52,30 @@ module lnd_grid
      real(wp), dimension(0:nlc) :: z_c 
      real(wp), dimension(0:nlc) :: z_int_c, dz_c, rdz_c, rdz_pos_c, rdz_neg_c
 
-     ! surface types
-     integer,  parameter :: nsurf = 8 ! 5 pfts + bare soil + lake + ice
-     integer,  parameter, dimension(nsurf) :: flag_pft = (/1,1,1,1,1,0,0,0/)
-     integer,  parameter, dimension(nsurf) :: flag_veg = (/1,1,1,1,1,1,0,0/)
-     integer,  parameter, dimension(nsurf) :: i_surf = (/1,2,3,4,5,6,7,8/)
-     integer,  parameter :: i_bare = 6
-     integer,  parameter :: i_lake = 7
-     integer,  parameter :: i_ice = 8
-     ! PFTs
-     integer,  parameter :: npft = 5
-     integer,  parameter :: ntrees = 2
-     integer,  parameter :: ngrass = 2
-     integer,  parameter :: nshrub = 1
-     integer,  parameter, dimension(npft) :: i_pft = (/1,2,3,4,5/)
-     integer,  parameter, dimension(ntrees) :: i_trees = (/1,2/)
-     integer,  parameter, dimension(ngrass) :: i_grass = (/3,4/)
-     integer,  parameter, dimension(nshrub) :: i_shrub = (/5/)
-     integer,  parameter, dimension(npft) :: flag_tree  = (/1,1,0,0,0/)
-     integer,  parameter, dimension(npft) :: flag_grass = (/0,0,1,1,0/)
-     integer,  parameter, dimension(npft) :: flag_shrub = (/0,0,0,0,1/)
-     integer,  parameter :: nveg = npft+1
+     ! surface types, PFTs
+     integer,  parameter :: ntrees = 2 ! number of tree PFTs
+     integer,  parameter :: ngrass = 2 ! number of grass PFTs
+     integer,  parameter :: nshrub = 1 ! number of shrub PFTs
+     integer,  parameter :: npft = ntrees + ngrass + nshrub ! total number of PFTs
+     integer,  parameter :: nsurf = npft + 3 ! pfts + bare soil + lake + ice
+     integer,  parameter :: nveg = npft + 1 ! pfts + bare soil
+
+     integer,  parameter, dimension(nsurf) :: i_surf = [( i, i=1, nsurf )]
+     integer,  parameter :: i_bare = npft + 1
+     integer,  parameter :: i_lake = npft + 2
+     integer,  parameter :: i_ice = npft + 3
+
+     integer,  parameter, dimension(npft) :: i_pft = [( i, i=1, npft )]
+     integer,  parameter, dimension(ntrees) :: i_trees = [( i, i=1, ntrees )]
+     integer,  parameter, dimension(ngrass) :: i_grass = [( i, i=ntrees+1, ntrees+ngrass )]
+     integer,  parameter, dimension(nshrub) :: i_shrub = [( i, i=ntrees+ngrass+1, npft )]   
+
+     ! flags: (1=belonging, 0=not belonging)
+     integer,  parameter, dimension(nsurf) :: flag_pft = [( 1, i=1, npft), ( 0, i=1, 3)]    
+     integer,  parameter, dimension(nsurf) :: flag_veg = [( 1, i=1, nveg), ( 0, i=1, 2)]
+     integer,  parameter, dimension(npft) :: flag_tree  = [( 1, i=1, ntrees), ( 0, i=ntrees+1, npft)]
+     integer,  parameter, dimension(npft) :: flag_grass = [( 0, i=1, ntrees), ( 1, i=ntrees+1, ntrees+ngrass), ( 0, i=ntrees+ngrass+1, npft)]
+     integer,  parameter, dimension(npft) :: flag_shrub = [( 0, i=1, ntrees+ngrass), ( 1, i=ntrees+ngrass+1, npft)]
      ! carbon
      integer,  parameter :: ncarb = 5
      integer,  parameter :: ic_min = 1
