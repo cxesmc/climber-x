@@ -353,7 +353,7 @@ contains
                psi_close = max(psi_s_min, pft_par%psi_c(n)) ! cavitation water potential (Matthaeus 2022 Stems matter)
 
                if (psi_close.lt.psi_open) then
-                  beta = max(0,min(1, (psi_close-psi_soil) / (psi_close-psi_open + (1.6_wp*adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)*vpd/(k_leaf*p)  )     ) )
+                  beta = max(0._wp,min(1._wp, (psi_close-psi_soil) / (psi_close-psi_open + (1.6_wp*adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)*vpd/(k_leaf*p)  )     ) )
                else
                   beta=0._wp
                end if
