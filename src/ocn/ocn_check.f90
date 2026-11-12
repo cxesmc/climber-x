@@ -28,7 +28,7 @@ module ocn_check
   use precision, only : wp
   use timer, only : year, doy
   use ocn_grid, only : k1, maxi, maxj, maxk, dx, dy, mask_u, mask_v, mask_w
-  use ocn_params, only : dt
+  use ocn_params, only : dt, l_adaptive_substep, crit_CFL_upper, cfl_number_max
 
   implicit none
 
@@ -55,7 +55,9 @@ contains
     real(wp) :: v_min_CFL
     real(wp) :: v_max_CFL
     real(wp), parameter :: vlim = 1._wp ! m/s
-
+    real(wp) :: cfl_number_u, cfl_number_v
+    
+    cfl_number_max = 0._wp
 
     do j=1,maxj
       !u_min_CFL(j) = max(-vlim,-dx(j)/dt)
@@ -71,7 +73,9 @@ contains
     ! check CFL stability
     ! column-independent read-only scan; error is only ever set .true., handled as an .or.
     ! reduction so the incoming value is preserved and there is no race on the shared flag
-    !$omp parallel do collapse(2) private(i,j,k) reduction(.or.:error)
+    ! maximum CFL number is computed using max reduction
+    !$omp parallel do collapse(2) private(i,j,k,cfl_number_u,cfl_number_v) &
+    !$omp reduction(.or.:error) reduction(max:cfl_number_max)
     do k=1,maxk
       do j=1,maxj
         do i=1,maxi
@@ -84,6 +88,10 @@ contains
               print *,'u',u(1,i,j,k)
               error = .true.
             else
+              if (l_adaptive_substep) then
+                cfl_number_u = abs(u(1,i,j,k)/u_max_CFL(j))
+                cfl_number_max = max(cfl_number_max, cfl_number_u)
+              endif
               if (u(1,i,j,k).gt.u_max_CFL(j)) then
                 print *
                 print *,'WARNING: violation of CFL criterium!'
@@ -115,6 +123,10 @@ contains
               print *,'v',u(2,i,j,k)
               error = .true.
             else
+              if (l_adaptive_substep) then
+                cfl_number_v = abs(u(2,i,j,k)/v_max_CFL)
+                cfl_number_max = max(cfl_number_max, cfl_number_v)
+              endif
               if (u(2,i,j,k).gt.v_max_CFL) then
                 print *
                 print *,'WARNING: violation of CFL criterium!'
@@ -142,7 +154,10 @@ contains
     enddo
     !$omp end parallel do
 
-
+    if (cfl_number_max.gt.crit_CFL_upper) then
+       print*, "high maximum CFL number: cfl_number_max: ",cfl_number_max
+    endif
+    
     return
 
   end subroutine check_vel

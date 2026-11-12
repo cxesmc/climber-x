@@ -22,6 +22,14 @@
  ocn_dt_ramp_years = 100      ! number of years over which n_sub halves from N0 down to 1
 
  !-------------------------------------------------------------------------------------------
+ ! adaptive time sub-step based on maximum CFL number
+ !-------------------------------------------------------------------------------------------
+ l_adaptive_substep = F       ! use internal ocean sub-steps if ocean velocities approach CFL criterion
+ n_sub_max = 8                ! maximum number of sub-steps allowed (power of two)
+ crit_CFL_upper = 0.95        ! threshold for max. CFL number over which n_sub is increased (max. CFL number > 1 means CFL violation)
+ crit_CFL_lower = 0.45        ! threshold for max. CFL number below which n_sub is decreased (should be less than crit_CFL_upper/2)
+ 
+ !-------------------------------------------------------------------------------------------
  ! ocean grid settings
  !-------------------------------------------------------------------------------------------
  nlayers = 23                 ! number of ocean layers
