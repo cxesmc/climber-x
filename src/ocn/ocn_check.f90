@@ -27,7 +27,7 @@ module ocn_check
 
   use precision, only : wp
   use timer, only : year, doy
-  use ocn_grid, only : k1, maxi, maxj, maxk, dx, dy, mask_u, mask_v, mask_w
+  use ocn_grid, only : k1, maxi, maxj, maxk, dx, dy, dz, mask_u, mask_v, mask_w
   use ocn_params, only : dt, l_adaptive_substep, crit_CFL_upper, cfl_number_max
 
   implicit none
@@ -54,8 +54,9 @@ contains
     real(wp), dimension(maxj) :: u_max_CFL
     real(wp) :: v_min_CFL
     real(wp) :: v_max_CFL
+    real(wp), dimension(maxk) :: w_max_CFL
     real(wp), parameter :: vlim = 1._wp ! m/s
-    real(wp) :: cfl_number_u, cfl_number_v
+    real(wp) :: cfl_number_u, cfl_number_v, cfl_number_w
     
     cfl_number_max = 0._wp
 
@@ -69,12 +70,19 @@ contains
     !v_max_CFL = min( vlim, dy/dt)
     v_min_CFL = -dy/dt
     v_max_CFL =  dy/dt
+    
+    ! vertical: donor cell is k for upward (w>0) and k+1 for downward (w<0) flow
+    do k=1,maxk-1
+       w_max_CFL(k) =  dz(k)/dt
+    enddo
+    w_max_CFL(maxk) =  dz(maxk)/dt   ! not used (mask_w=0 at k=maxk)
 
+    
     ! check CFL stability
     ! column-independent read-only scan; error is only ever set .true., handled as an .or.
     ! reduction so the incoming value is preserved and there is no race on the shared flag
     ! maximum CFL number is computed using max reduction
-    !$omp parallel do collapse(2) private(i,j,k,cfl_number_u,cfl_number_v) &
+    !$omp parallel do collapse(2) private(i,j,k,cfl_number_u,cfl_number_v,cfl_number_w) &
     !$omp reduction(.or.:error) reduction(max:cfl_number_max)
     do k=1,maxk
       do j=1,maxj
@@ -148,7 +156,32 @@ contains
                 if ((year>1 .and. doy>1) .or. (abs(u(2,i,j,k))*dt/dy.gt.10._wp)) error = .true.
               endif
             endif
-          endif
+         endif
+         if (mask_w(i,j,k).eq.1) then
+            if (u(3,i,j,k).ne.u(3,i,j,k)) then
+               print *
+               print *,'NaN velocity in ocn!'
+               print *,'(i,j,k)',i,j,k
+               print *,'doy',doy
+               print *,'w',u(3,i,j,k)
+               error = .true.
+            else
+               if (l_adaptive_substep) then
+                  cfl_number_w = abs(u(3,i,j,k)/w_max_CFL(k))
+                  cfl_number_max = max(cfl_number_max, cfl_number_w)
+               endif
+               if (abs(u(3,i,j,k)).gt.w_max_CFL(k)) then
+                  print *
+                  print *,'WARNING: violation of CFL criterium!'
+                  print *,'(i,j,k)',i,j,k
+                  print *,'doy',doy
+                  print *,'w',u(3,i,j,k)
+                  print *,'CFL: ',abs(u(3,i,j,k))*dt/dz(k)
+                  print *,'Try reducing the ocean time step dt_day_ocn in control.nml'
+                  !if ((year>1 .and. doy>1) .or. (abs(u(3,i,j,k))*dt/dz(k).gt.10._wp)) error = .true.
+               endif
+            endif
+         endif
         enddo
       enddo
     enddo
