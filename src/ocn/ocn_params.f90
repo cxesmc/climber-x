@@ -69,6 +69,7 @@ module ocn_params
      logical :: l_isl_aus
      logical :: l_isl_grl
      logical :: l_isl_ame
+     logical :: l_isl_pole   !! pole treatment for barotropic flow (see ocn_par.nml)
      logical :: l_bering_flow
      real(wp) :: c_bering
      integer :: n_isl
@@ -249,6 +250,7 @@ subroutine ocn_par_load(filename)
     call nml_read(filename,"ocn_par","l_isl_aus",l_isl_aus)
     call nml_read(filename,"ocn_par","l_isl_grl",l_isl_grl)
     call nml_read(filename,"ocn_par","l_isl_ame",l_isl_ame)
+    call nml_read(filename,"ocn_par","l_isl_pole",l_isl_pole)
     call nml_read(filename,"ocn_par","l_bering_flow",l_bering_flow)
     call nml_read(filename,"ocn_par","c_bering",c_bering)
     call nml_read(filename,"ocn_par","n_isl",n_isl)

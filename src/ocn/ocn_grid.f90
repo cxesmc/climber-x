@@ -37,7 +37,7 @@ module ocn_grid
   use ocn_params, only : ocn_depth_min, nlayers, i_smooth, smooth_fac, zw_in
   use ocn_params, only : dbl
   use ocn_params, only : l_limit_ratio, depth_ratio_max
-  use ocn_params, only : i_isl, isl_area_min, l_isl_ant, l_isl_aus, l_isl_grl, l_isl_ame, n_isl, lat_isl, lon_isl
+  use ocn_params, only : i_isl, isl_area_min, l_isl_ant, l_isl_aus, l_isl_grl, l_isl_ame, l_isl_pole, n_isl, lat_isl, lon_isl
   
   use, intrinsic :: iso_c_binding 
 
@@ -526,6 +526,8 @@ contains
 
     integer :: i, j, k, kk, ip1, jp1, ncells, n
     integer :: spole, npole
+    integer :: n_isles_land                        ! number of islands that are actual landmasses (excl. pole islands)
+    logical :: pole_isl_s, pole_isl_n              ! is the south/north pole treated as a separate island?
     integer :: flag, sum1, sum2
     integer :: flagi, sum1i, sum2i
     logical :: is_mainland
@@ -989,12 +991,43 @@ contains
 
     ! number of isles, remove the mainland
     n_isles = n_isles-1
+    n_isles_land = n_isles
+    pole_isl_s = .false.
+    pole_isl_n = .false.
 
     ! east-west axis is mirrored and polar values are land (this bit is tricky and may
     ! need hand-editting if there are complex polar islands)
     map_isles_ext(1:maxi,1:maxj) = map_isles
-    spole = maxval(map_isles_ext(:,1:2))
-    npole = maxval(map_isles_ext(:,maxj-1:maxj))
+    if (l_isl_pole) then
+      ! the polar psi row gets the label of the largest landmass (total area) within the
+      ! 2 rows next to the pole. If there is no land there, the pole is treated as an
+      ! additional island, so that its psi is determined by the island path integral
+      ! (single-valued pressure around the polar cap) instead of being pinned to the
+      ! mainland value. Caveat: two landmasses both reaching the polar row physically
+      ! touch at the pole, but are still treated as separate landmasses here.
+      spole = largest_label(map_isles(:,1:2),map_isles)
+      npole = largest_label(map_isles(:,maxj-1:maxj),map_isles)
+      if (spole.eq.0) then
+        n_isles = n_isles+1
+        spole = n_isles+1
+        pole_isl_s = .true.
+      endif
+      if (npole.eq.0) then
+        n_isles = n_isles+1
+        npole = n_isles+1
+        pole_isl_n = .true.
+      endif
+      if (n_isles+1.gt.maxisles) then
+        print *
+        print *,'ERROR: number of landmasses incl. pole islands larger than maximum allowed number: ', n_isles+1, '>', maxisles
+        print *,'increase maxisles in src/ocn/ocn_grid.f90'
+        stop 'ERROR: number of islands in the ocean larger than maximum allowed number, increase maxisles in src/ocn/ocn_grid.f90'
+      endif
+    else
+      ! legacy: highest label within the 2 rows next to the pole, 0 (=mainland psi) if no land
+      spole = maxval(map_isles_ext(:,1:2))
+      npole = maxval(map_isles_ext(:,maxj-1:maxj))
+    endif
     map_isles_ext(:,0) = spole
     map_isles_ext(:,maxj+1) = npole
     map_isles_ext(0,:) = map_isles_ext(maxi,:)
@@ -1006,12 +1039,20 @@ contains
         psiles(i + j*maxi) = max(map_isles_ext(i,j),map_isles_ext(i+1,j),map_isles_ext(i,j+1),map_isles_ext(i+1,j+1))
       enddo
     enddo
+    if (l_isl_pole) then
+      ! psi must be constant along the polar rows: overwrite, because the max() above would
+      ! mix labels where a landmass with a higher label touches the polar row
+      do i=1,maxi
+        psiles(i) = spole
+        psiles(i + maxj*maxi) = npole
+      enddo
+    endif
 
     !--------------------------------------------------------
     ! process island edges
     !--------------------------------------------------------
 
-    do i=1,n_isles+1
+    do i=1,n_isles_land+1
       flag = 0
       do while (flag==0)
         sum1 = sum(map_edge(:,:,i))
@@ -1040,9 +1081,21 @@ contains
     ! create paths from edges
     !--------------------------------------------------------
 
-    do i = 2,n_isles+1
+    do i = 2,n_isles_land+1
       call create_path(map_edge(:,:,i), npi(i-1), ipisl(:,i-1), jpisl(:,i-1), lpisl(:,i-1), map_path(:,:,i))
     enddo
+
+    ! pole islands: closed path along the u-points of the T-row next to the pole
+    if (pole_isl_s) then
+      call create_pole_path(1, npi(spole-1), ipisl(:,spole-1), jpisl(:,spole-1), lpisl(:,spole-1), map_path(:,:,spole))
+      map_edge(:,:,spole) = 0
+      map_edge(:,1,spole) = 1
+    endif
+    if (pole_isl_n) then
+      call create_pole_path(maxj, npi(npole-1), ipisl(:,npole-1), jpisl(:,npole-1), lpisl(:,npole-1), map_path(:,:,npole))
+      map_edge(:,:,npole) = 0
+      map_edge(:,maxj,npole) = 1
+    endif
 
     do i=1,n_isles
       if(npi(i).gt.mpi) then
@@ -1934,6 +1987,73 @@ contains
     npi = n-1
 
   end subroutine create_path
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  ! Function :  c r e a t e _ p o l e _ p a t h
+  ! Purpose  :  closed island path around the polar cap, along the u-points
+  !             of T-row jrow (1 = south pole, maxj = north pole)
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine create_pole_path(jrow, &
+                              npi, ipisl, jpisl, lpisl, map_path)
+
+    implicit none
+
+    integer, intent(in) :: jrow
+
+    integer, intent(out) :: npi
+    integer, dimension(:), intent(out) :: ipisl, jpisl, lpisl
+    integer, dimension(:,:), intent(out) :: map_path
+
+    integer :: n
+
+
+    ipisl = 0
+    jpisl = 0
+    lpisl = 0
+    map_path = 0
+
+    ! eastward along the row; the loop orientation only flips the sign of the island equation
+    do n=1,maxi
+      ipisl(n) = n
+      jpisl(n) = jrow
+      lpisl(n) = +1
+      map_path(n,jrow) = n
+    enddo
+    npi = maxi
+
+  end subroutine create_pole_path
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  ! Function :  l a r g e s t _ l a b e l
+  ! Purpose  :  label of the largest landmass (total area) present in map_sub,
+  !             0 if map_sub contains no landmass
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  integer function largest_label(map_sub,map_isles)
+
+    implicit none
+
+    integer, dimension(:,:), intent(in) :: map_sub     ! part of map_isles to search
+    integer, dimension(:,:), intent(in) :: map_isles   ! full landmass label map
+
+    integer :: lab
+    real(wp) :: a, a_max
+
+
+    largest_label = 0
+    a_max = -1._wp
+    do lab=1,maxval(map_sub)
+      if (any(map_sub.eq.lab)) then
+        a = sum(area, map_isles.eq.lab)
+        if (a.gt.a_max) then
+          a_max = a
+          largest_label = lab
+        endif
+      endif
+    enddo
+
+  end function largest_label
 
 
 end module ocn_grid
