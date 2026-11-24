@@ -530,6 +530,8 @@ contains
     logical :: pole_isl_s, pole_isl_n              ! is the south/north pole treated as a separate island?
     integer :: flag, sum1, sum2
     integer :: flagi, sum1i, sum2i
+    integer :: ii, jr, jrow, lab1                  ! for polar-row edge closure and checks
+    logical :: bad_idx                             ! path indices out of range
     logical :: is_mainland
     logical :: is_island
     real(wp) :: isl_area
@@ -819,6 +821,17 @@ contains
           islands = 0
           edge = 0
           call fill_island(i,j)   ! fill current island
+          ! if the island reaches a polar row (i.e. j=1 or j=maxj), its edge should encircle the pole
+          if (any(islands(:,1)==1)) then
+            do ii=1,maxi
+              if (map(ii,1)==0) edge(ii,1) = 1
+            enddo
+          endif
+          if (any(islands(:,maxj)==1)) then
+            do ii=1,maxi
+              if (map(ii,maxj)==0) edge(ii,maxj) = 1
+            enddo
+          endif
           ! count number of cells in island
           ncells = count(islands==1)
           is_island = .false.
@@ -989,6 +1002,30 @@ contains
       where (map_isles.eq.-2) map_isles = 1
     endif
 
+    ! if several landmasses touch the polar row, they should be one landmass, not several.
+    ! --> report and stop (via l_write_isl)
+    do jr=1,2
+      if (jr==1) then
+        jrow = 1
+      else
+        jrow = maxj
+      endif
+      lab1 = 0
+      do ii=1,maxi
+        if (map_isles(ii,jrow)>=1) then
+          if (lab1==0) then
+            lab1 = map_isles(ii,jrow)
+          else if (map_isles(ii,jrow)/=lab1) then
+            print *,'ERROR: more than one landmass touches polar row j =',jrow
+            print *,'landmass labels:',lab1,map_isles(ii,jrow)
+            print *,'merge them manually (e.g. i_isl=2) or modify the land-sea mask'
+            l_write_isl = .true.
+            exit
+          endif
+        endif
+      enddo
+    enddo
+
     ! number of isles, remove the mainland
     n_isles = n_isles-1
     n_isles_land = n_isles
@@ -1003,8 +1040,8 @@ contains
       ! 2 rows next to the pole. If there is no land there, the pole is treated as an
       ! additional island, so that its psi is determined by the island path integral
       ! (single-valued pressure around the polar cap) instead of being pinned to the
-      ! mainland value. Caveat: two landmasses both reaching the polar row physically
-      ! touch at the pole, but are still treated as separate landmasses here.
+      ! mainland value. Two landmasses both reaching the same polar row are not
+      ! supported (they touch at the pole); this is checked above and stops the run.
       spole = largest_label(map_isles(:,1:2),map_isles)
       npole = largest_label(map_isles(:,maxj-1:maxj),map_isles)
       if (spole.eq.0) then
@@ -1028,6 +1065,12 @@ contains
       spole = maxval(map_isles_ext(:,1:2))
       npole = maxval(map_isles_ext(:,maxj-1:maxj))
     endif
+    ! a landmass assigned to a polar psi row should reach that row, otherwise its
+    ! island path does not enclose the pole (known inconsistency, only reported)
+    if (.not.pole_isl_s .and. spole>=2 .and. .not.any(map_isles(:,1)==spole)) &
+      print *,'WARNING: south polar psi row assigned to landmass',spole,' which does not reach j=1'
+    if (.not.pole_isl_n .and. npole>=2 .and. .not.any(map_isles(:,maxj)==npole)) &
+      print *,'WARNING: north polar psi row assigned to landmass',npole,' which does not reach j=maxj'
     map_isles_ext(:,0) = spole
     map_isles_ext(:,maxj+1) = npole
     map_isles_ext(0,:) = map_isles_ext(maxi,:)
@@ -1098,35 +1141,36 @@ contains
     endif
 
     do i=1,n_isles
-      if(npi(i).gt.mpi) then
+      if (npi(i) < 1) then
+        print *,'ERROR: no valid path for island',i,' (landmass',i+1,'), npi =',npi(i)
+        l_write_isl = .true.
+        cycle
+      endif
+      if (npi(i).gt.mpi) then
         print *,'path integral around island too long'
         l_write_isl = .true.
       endif
       do j=1,npi(i)
+        bad_idx = .false.
         if (abs(lpisl(j,i)).ne.1.and.abs(lpisl(j,i)).ne.2) then
-          print *,'bad path'
-          print *,j,i
-          print *,lpisl(j,i)
-          print *,k1(ipisl(j,i),jpisl(j,i)),maxk
-        l_write_isl = .true.
+          print *,'bad path: lpisl',j,i,lpisl(j,i)
+          l_write_isl = .true.
         endif
-        if(ipisl(j,i).gt.maxi.or.ipisl(j,i).lt.0) then
-          print *,'bad path' 
-          print *,j,i
-          print *,ipisl(j,i)
-          print *,k1(ipisl(j,i),jpisl(j,i)),maxk
-        l_write_isl = .true.
-        end if
-        if(jpisl(j,i).gt.maxj.or.jpisl(j,i).lt.0) then
-          print *,'bad path' 
-          print *,j,i
-          print *,jpisl(j,i)
-          print *,k1(ipisl(j,i),jpisl(j,i)),maxk
-        l_write_isl = .true.
-        end if
-        if(k1(ipisl(j,i),jpisl(j,i)).gt.maxk) then
-          print *,'dry path',j,i,ipisl(j,i),jpisl(j,i),k1(ipisl(j,i),jpisl(j,i)),maxk
-        l_write_isl = .true.
+        if (ipisl(j,i).gt.maxi.or.ipisl(j,i).lt.1) then
+          print *,'bad path: ipisl',j,i,ipisl(j,i)
+          bad_idx = .true.
+          l_write_isl = .true.
+        endif
+        if (jpisl(j,i).gt.maxj.or.jpisl(j,i).lt.1) then
+          print *,'bad path: jpisl',j,i,jpisl(j,i)
+          bad_idx = .true.
+          l_write_isl = .true.
+        endif
+        if (.not.bad_idx) then
+          if (k1(ipisl(j,i),jpisl(j,i)).gt.maxk) then
+            print *,'dry path',j,i,ipisl(j,i),jpisl(j,i),k1(ipisl(j,i),jpisl(j,i)),maxk
+            l_write_isl = .true.
+          endif
         endif
       enddo
     enddo
@@ -1851,11 +1895,11 @@ contains
 
     integer, intent(in) :: map_edge(:,:)
 
-    integer, intent(out) :: npi
+    integer, intent(out) :: npi        ! number of path points; -1 on error
     integer, dimension(:), intent(out) :: ipisl, jpisl, lpisl
     integer, dimension(:,:), intent(out) :: map_path
 
-    integer :: i, j, n, firstx, firsty, lastx, lasty
+    integer :: i, j, n, nmax, firstx, firsty, lastx, lasty
     integer :: flag, endflag, lastcell
     integer, dimension(4) :: nbors
 
@@ -1863,9 +1907,14 @@ contains
     ipisl = 0
     jpisl = 0
     lpisl = 0
+    map_path = 0
+    npi = -1
+    nmax = size(ipisl)
 
     ! Work out most NW edge cell
     flag = 0
+    firstx = -1
+    firsty = -1
     do i=1,maxi
       do j=maxj,1,-1
         if (flag == 0 .and. map_edge(i,j).eq.1) then
@@ -1876,6 +1925,11 @@ contains
       enddo
     enddo
 
+    if (flag == 0) then
+      print *,'ERROR in create_path: island edge map is empty, no start cell found'
+      return
+    endif
+
     ! Initialise path arrays
     lastx = firstx
     lasty = firsty
@@ -1883,12 +1937,15 @@ contains
     endflag = 0
 
     ! Initialise path variables
-    map_path = 0
     lastcell = 1
 
     ! Loop through cells finding four cell neighbours
     do while (endflag == 0)
-      i = lastx 
+      if (n > nmax) then
+        print *,'ERROR in create_path: path longer than maximum length mpi =',nmax
+        return
+      endif
+      i = lastx
       j = lasty
       map_path(lastx, lasty) = n
       nbors = 0
