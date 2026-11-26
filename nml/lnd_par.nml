@@ -339,8 +339,8 @@
     gamma_stem = 0.005 0.005 0.1 0.1 0.1	! stem turnover rate [1/yr]
     alb_can_vis_dir = 0.04 0.04 0.04 0.03 0.04  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
     alb_can_vis_dif = 0.05 0.05 0.05 0.04 0.05  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
-    alb_can_nir_dir = 0.26 0.23 0.27 0.24 0.2   ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
-    alb_can_nir_dif = 0.28 0.25 0.31 0.28 0.2   ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
+    alb_can_nir_dir = 0.26 0.23 0.27 0.24 0.23  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
+    alb_can_nir_dif = 0.28 0.25 0.31 0.28 0.25  ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
     alb_can_vis_dir_snow = 0.45 0.4 0.70 0.70 0.6    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
     alb_can_vis_dif_snow = 0.45 0.4 0.70 0.70 0.6    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
     alb_can_nir_dir_snow = 0.35 0.3 0.48 0.48 0.4    ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
