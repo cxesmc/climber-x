@@ -32,6 +32,7 @@ module hires_to_lowres_mod
   use geo_params, only : f_crit, f_crit_eq
   use geo_params, only : l_ocn_below_shelf
   use geo_params, only : l_close_panama, l_close_bering
+  use geo_params, only : l_close_custom, n_close_custom, i_close_custom, j_close_custom
   use geo_params, only : i_z_min_max, z_ocn_max_quant
   use geo_params, only : l_use_z_bed_std_lowres
   use geo_grid, only : ni, nj, n_topo_sur, i_topo_sur, j_topo_sur, i0_topo, i1_topo, j0_topo, j1_topo
@@ -95,7 +96,7 @@ contains
   integer, intent(out) :: i_runoff_ice(:,:)
   integer, intent(out) :: j_runoff_ice(:,:)
 
-  integer :: i, j, ii, jj, n, nocn, nice, nice_grd, nice_flt, nveg, nlake, nlaken, ncells, nrun_veg, nrun_ice, dir_loc, dir_loc_save, nrun_tot
+  integer :: i, j, ii, jj, n, nc, nocn, nice, nice_grd, nice_flt, nveg, nlake, nlaken, ncells, nrun_veg, nrun_ice, dir_loc, dir_loc_save, nrun_tot
   real(wp) :: fcrit
   real(wp) :: variance_subgrid, variance_mean
 
@@ -132,7 +133,7 @@ contains
   allocate( z_ocn_tmp2(n_topo_sur) )
   z_ocn_tmp2 = 0._wp
 
-  !$omp parallel do private(i,j,ii,jj,n,fcrit,nocn,nice,nice_grd,nice_flt,nveg,nlake,nlaken,ncells,nrun_veg,nrun_ice) &
+  !$omp parallel do private(i,j,ii,jj,n,nc,fcrit,nocn,nice,nice_grd,nice_flt,nveg,nlake,nlaken,ncells,nrun_veg,nrun_ice) &
   !$omp private(mask_ndir,i_runoff_cell,j_runoff_cell,dir_count,dir_loc,dir_loc_save,nrun_tot) &
   !$omp private(mask_cell,z_topo_cell,z_topo_fil_cell,z_sur_cell,z_bed_cell,z_bed_std_cell,z_ocn_tmp,map_runoff_cell,mask_cell_roff) &
   !$omp private(variance_subgrid,variance_mean)
@@ -180,6 +181,13 @@ contains
       if (l_close_bering) then
         ! close Bering, ocean fraction=0
         f_ocn(1:4,32) = 0._wp
+      endif
+      ! option to close user-specified grid cells
+      if (l_close_custom) then
+        ! close custom grid cells, ocean fraction=0
+        do nc=1,n_close_custom
+          f_ocn(i_close_custom(nc),j_close_custom(nc)) = 0._wp
+        enddo
       endif
 
       ! land fraction
