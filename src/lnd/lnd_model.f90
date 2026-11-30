@@ -519,7 +519,7 @@ contains
        call photosynthesis(lndp%co2,lndp%c13_c12_atm,lndp%c14_c_atm, &
                           lnd%frac_surf,lnd%t2m,lnd%t2m_min_mon,lnd%gdd5,lnd%t_soil(1:nl), &
                           lnd%q2m,lnd%pressure,lnd%swnet,lnd%albedo,lnd%daylength(doy), &
-                          lnd%theta_w,lnd%theta_field,lnd%theta_wilt,lnd%wilt,lnd%root_frac, &
+                          lnd%theta_w,lnd%theta_field,lnd%theta_wilt,lnd%psi,lnd%wilt,lnd%root_frac, &
                           lnd%lai,lnd%phen, &
                           lnd%leaf_c, lnd%stem_c, lnd%root_c, &
                           lnd%discrimination,lnd%ci,lnd%g_can, &
@@ -922,7 +922,7 @@ contains
 
 
       if( time_eom_lnd ) then
-       call dynveg_par(lnd%disturbance,lnd%t2m_min_mon,lnd%gdd5,lnd%veg_c_above,lnd%f_veg,lnd%f_peat,lnd%pft_frac, &
+       call dynveg_par(lnd%disturbance,lnd%t2m_min_mon,lnd%gdd5,lnd%theta_w,lnd%root_frac,lnd%veg_c_above,lnd%f_veg,lnd%f_peat,lnd%pft_frac, &
                       lnd%litter_c(1),lnd%litter_c_peat,lnd%lai_bal,lnd%mcwd,lnd%mcwd_clim,lnd%theta_fire_cum, &
                       lnd%gamma_dist_cum,lnd%gamma_fire_cum,lnd%fuel,lnd%f_fire_fuel,lnd%f_fire_cwd)
       endif
