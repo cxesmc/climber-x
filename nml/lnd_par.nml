@@ -285,8 +285,7 @@
     cwd_0_fire = 200            ! mm, minimum CWD for fire disturbance, only for i_fire==2
     fuel_min = 0.05             ! kgC/m2, minimum fuel for fire disturbance, only for i_fire==2
     fuel_half = 0.1             ! kgC/m2, half-saturation fuel for fire disturbance, only for i_fire==2
-    !mort_fire = 0.7 0.7 0.15 0.15 0.4           ! PFT-speficic mortality from fire disturbance
-    mort_fire = 1.0 1.0 1.0 1.0 1.0          ! PFT-speficic mortality from fire disturbance
+    
 
     l_fire_co2_emissions = F    ! .true. = enable direct CO2 emissions from fire, .false. = turn off direct fire CO2 emissions
     ! maximum cumulative water deficit (MCDW) disturbance
@@ -355,7 +354,8 @@
     kl_min = 0 0 0 0 0 	  			! minimum leave conductance (White 2020 Paleo-BGC) [mol/(s m2 Pa)]
     kl_max = 0 0 0 0 0 	  			! maximum leave conductance (White 2020 Paleo-BGC) [mol/(s m2 Pa)]
     psi_c = 0 0 0 0 0				! cavitation water potential (Matthaeus 2022 Stems matter) [Pa]
-
+    !mort_fire = 0.7 0.7 0.15 0.15 0.4          ! PFT-speficic mortality from fire disturbance
+    mort_fire = 1.0 1.0 1.0 1.0 1.0          	! PFT-speficic mortality from fire disturbance
     !------------------------------------------------------------------------------------
     ! weathering
     !------------------------------------------------------------------------------------
