@@ -43,7 +43,7 @@ contains
   !   Subroutine :  s e m i
   !   Purpose    :  surface energy and mass balance interface
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine semi(i, j, f_ice, alb_ice, z_sur, z_sur_i, z_sur_std, dz_dx_sur, dz_dy_sur, dz_sur, f_ele, & ! in
+  subroutine semi(i, j, f_ice, alb_ice, alb_bare_vis, alb_bare_nir, z_sur, z_sur_i, z_sur_std, dz_dx_sur, dz_dy_sur, dz_sur, f_ele, & ! in
       tam_i, t2m_bias_i, dTvar, gam_i, tstd_i, ram_i, pressure, u700_i, v700_i, wind_i, prc_i, prc_bias_i, &    ! in
       alb_vis_dir_i, alb_nir_dir_i, alb_vis_dif_i, alb_nir_dif_i, &     ! in
       swd_sur_vis_dir_i, swd_sur_nir_dir_i, swd_sur_vis_dif_i, swd_sur_nir_dif_i, &     ! in
@@ -57,7 +57,7 @@ contains
       snow_grain, dust_con, & ! out
       alb_vis_dir, alb_nir_dir, alb_vis_dif, alb_nir_dif, &   ! out
       alb_snow_vis_dir, alb_snow_nir_dir, alb_snow_vis_dif, alb_snow_nir_dif, &   ! out
-      dt_snowfree, alb_bg, albedo, cld, swnet, swnet_min, swdown, lwdown, &  ! out
+      dt_snowfree, alb_bg_vis, alb_bg_nir, albedo, cld, swnet, swnet_min, swdown, lwdown, &  ! out
       flx_g, dflxg_dT, flx_melt, flx_sh, flx_lwu, flx_lh, evp, &   ! out
       num_lh, num_sh, num_sw, num_lw, denom_lh, denom_sh, denom_lw, &  ! out
       f_sh, f_e, f_lh, f_lw, & ! out
@@ -67,6 +67,8 @@ contains
 
   integer, intent(in)  :: i, j
   real(wp), intent(in) :: f_ice
+  real(wp), intent(in) :: alb_bare_vis
+  real(wp), intent(in) :: alb_bare_nir
   real(wp), intent(in) :: z_sur
   real(wp), intent(in) :: z_sur_i
   real(wp), intent(in) :: z_sur_std
@@ -144,7 +146,8 @@ contains
   real(wp), intent(inout) :: alb_snow_nir_dif
   real(wp), intent(inout) :: alb_ice
   real(wp), intent(inout) :: dt_snowfree 
-  real(wp), intent(inout) :: alb_bg
+  real(wp), intent(inout) :: alb_bg_vis
+  real(wp), intent(inout) :: alb_bg_nir
   real(wp), intent(inout) :: albedo
   real(wp), intent(inout) :: cld
   real(wp), intent(inout) :: swnet
@@ -211,7 +214,7 @@ contains
   call surface_albedo(z_sur_std, f_ice, alb_ice, h_snow, w_snow, w_snow_max, &
     snow, &
     t_skin, dust_i, coszm_i, &
-    snow_grain, dust_con, f_snow, dt_snowfree, alb_bg, &
+    snow_grain, dust_con, f_snow, dt_snowfree, alb_bare_vis, alb_bare_nir, alb_bg_vis, alb_bg_nir, &
     alb_snow_vis_dir, alb_snow_nir_dir, alb_snow_vis_dif, alb_snow_nir_dif, &
     alb_vis_dir, alb_nir_dir, alb_vis_dif, alb_nir_dif)
 
