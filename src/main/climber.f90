@@ -709,7 +709,7 @@ program climber
 
       call write_restart(trim(out_dir)//"/restart_crash/", 9999)
 
-      stop 'ERROR: run aborted because of instabilities, restart files written to restart_crash directory'
+      error stop 'ERROR: run aborted because of instabilities, restart files written to restart_crash directory'
 
     endif
 

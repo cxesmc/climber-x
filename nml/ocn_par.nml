@@ -41,6 +41,10 @@
  l_isl_aus = T                ! is Australia considered an island for barotropic flow? Only for i_isl==1
  l_isl_grl = F                ! is Greenland considered an island for barotropic flow? Only for i_isl==1
  l_isl_ame = F                ! is America considered an island for barotropic flow? Only for i_isl==1
+ l_isl_pole = F               ! pole treatment for barotropic flow:
+                              ! T = pole gets psi of the largest landmass within the 2 rows next to the pole;
+                              !     if there is no land there, the pole is treated as a separate island
+                              ! F = legacy (pole gets the highest landmass label in the 2 rows, psi=0 if no land)
  l_bering_flow = F            ! enable parameterisation for Bering Strait throughflow, following Goosse 1997 ?
  c_bering = 0.2               ! factor to scale the Bering Strait throughflow, used only if l_bering_flow==T
  n_isl = 3                    ! number of islands for barotropic flow, only for i_isl==2
