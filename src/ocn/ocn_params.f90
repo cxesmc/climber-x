@@ -43,7 +43,12 @@ module ocn_params
      integer :: ocn_dt_ramp_nsub0   !! initial number of sub-steps N0 (power of two), effective initial step = dt/N0 []
      integer :: ocn_dt_ramp_years   !! number of years over which N halves from N0 down to 1 [years]
      integer :: n_sub               !! current number of sub-steps per ocean call []
-
+     logical :: l_adaptive_substep  !! enable automatic sub-timestep if ocean is close to CFL violation
+     real(wp) :: crit_CFL_upper     !! threshold of max. CFL number over which n_sub is increased
+     real(wp) :: crit_CFL_lower     !! threshold of max. CFL number below which n_sub is decreased
+     integer :: n_sub_max           !! maximum number of ocean sub-steps
+     real(wp) :: cfl_number_max     !! maximum CFL number observed in ocean velocity field at current time step
+     
      integer :: n_tracers_tot    !! total number of tracers (ocn+bgc) []
      integer :: n_tracers_ocn    !! number of ocean model tracers []
      integer :: n_tracers_bgc    !! number of bgc tracers []
@@ -212,6 +217,9 @@ contains
      ! default to a single sub-step (overridden each year in ocn_update when l_ocn_dt_ramp)
      n_sub = 1
 
+     ! set initial observed maximum CFL number to 0
+     cfl_number_max = 0
+     
     ! read model settings and parameters from namelist
     call ocn_par_load(trim(out_dir)//"/ocn_par.nml")
 
@@ -236,6 +244,10 @@ subroutine ocn_par_load(filename)
     call nml_read(filename,"ocn_par","l_ocn_dt_ramp",l_ocn_dt_ramp)
     call nml_read(filename,"ocn_par","ocn_dt_ramp_nsub0",ocn_dt_ramp_nsub0)
     call nml_read(filename,"ocn_par","ocn_dt_ramp_years",ocn_dt_ramp_years)
+    call nml_read(filename,"ocn_par","l_adaptive_substep",l_adaptive_substep)
+    call nml_read(filename,"ocn_par","n_sub_max",n_sub_max)
+    call nml_read(filename,"ocn_par","crit_CFL_upper",crit_CFL_upper)
+    call nml_read(filename,"ocn_par","crit_CFL_lower",crit_CFL_lower)
     call nml_read(filename,"ocn_par","i_init",i_init)
     call nml_read(filename,"ocn_par","nlayers",nlayers)
     allocate(zw_in(nlayers+1))

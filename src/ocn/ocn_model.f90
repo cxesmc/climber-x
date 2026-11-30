@@ -40,7 +40,7 @@ module ocn_model
     use ocn_grid, only : grid_class, ocn_grid_init, ocn_grid_update
     use ocn_grid, only : maxi, maxj, maxk, maxisles, c, dzz, zw, zro, dz, dza, mask_ocn, mask_c, k1, ocn_area, ocn_area_tot, ocn_vol
     use ocn_params, only : ocn_params_init, i_init, dbl
-    use ocn_params, only : l_ocn_dt_ramp, ocn_dt_ramp_nsub0, ocn_dt_ramp_years, n_sub
+    use ocn_params, only : l_ocn_dt_ramp, ocn_dt_ramp_nsub0, ocn_dt_ramp_years, n_sub, l_adaptive_substep, cfl_number_max, crit_CFL_upper, crit_CFL_lower, n_sub_max
     use ocn_params, only : dt, rho0, init3_peak, init3_bg, i_saln0, saln0_const, i_fw, l_fw_corr, l_fw_melt_ice_sep, l_brines, frac_brines, drho_brines_coast
     use ocn_params, only : n_tracers_tot, n_tracers_ocn, n_tracers_bgc, idx_tracers_trans, age_tracer, dye_tracer, cons_tracer, l_cfc
     use ocn_params, only : i_age, i_dye, i_cons, i_cfc11, i_cfc12
@@ -104,7 +104,7 @@ contains
     real(dp) :: dheat_tot, dheat_adv, dheat_diff, dheat_conv  ! heat content change by process [J]
     real(wp) :: res_tot, res_adv, res_diff, res_conv          ! heat imbalance by process [W/m2]
     ! variables for ramped sub-cycling of the ocean time step (l_ocn_dt_ramp)
-    integer :: nsub                          ! sub-step index
+    integer :: nsub, n_sub_rampup=1, n_sub_cfl=1 ! sub-step index, number of substeps calculated by ramp-up routine, number adaptive substeps
     integer :: nlev, yrs_per_lev             ! number of halving levels and years held per level
     real(wp) :: dt_full                      ! full coupling-step ocean time step [s]
     real(wp), dimension(maxi,maxj) :: ke_tau_full  ! wind kinetic energy input over the full step [J/m2]
@@ -145,9 +145,7 @@ contains
       if (l_ocn_dt_ramp .and. year.le.ocn_dt_ramp_years) then
         nlev = nint(log(real(ocn_dt_ramp_nsub0,wp))/log(2._wp)) + 1   ! number of halving levels
         yrs_per_lev = max(1, ocn_dt_ramp_years/nlev)                  ! years held at each level
-        n_sub = max(1, ocn_dt_ramp_nsub0 / 2**((year-1)/yrs_per_lev))
-      else
-        n_sub = 1
+        n_sub_rampup = max(1, ocn_dt_ramp_nsub0 / 2**((year-1)/yrs_per_lev))
       endif
 
     endif
@@ -418,7 +416,34 @@ contains
     endif
 
     !------------------------------------------------------------------------
-    ! set up ramped sub-cycling of the ocean time step:
+    ! adaptive change of number of sub-steps depending on maximum CFL number
+    !------------------------------------------------------------------------
+    if (l_adaptive_substep) then
+       if (cfl_number_max.gt.1) then ! should only occur on second day of year doy=2, since otherwise ocn%error=True
+          n_sub_cfl=n_sub
+          do while (n_sub_cfl/n_sub.lt.cfl_number_max/crit_CFL_upper) ! increase n_sub_cfl multiple time as needed
+             n_sub_cfl=2*n_sub_cfl
+          end do
+          print*, "Increased number of adaptive ocean substeps to ",n_sub_cfl,". (ramp-up steps at:",n_sub_rampup,", doy:",doy,")"
+          n_sub_cfl = min(n_sub_cfl,n_sub_max)
+       elseif (cfl_number_max.gt.crit_CFL_upper) then
+          if (2*n_sub.le.n_sub_max) then
+             n_sub_cfl = 2*n_sub
+             print*, "Increased number of adaptive ocean substeps to ",n_sub_cfl,". (ramp-up steps at:",n_sub_rampup,", doy:",doy,")"
+          endif
+       elseif (cfl_number_max.lt.crit_CFL_lower) then
+          if (n_sub/2.ge.1) then
+             n_sub_cfl = n_sub/2
+             if (n_sub_cfl.ge.n_sub_rampup) then
+                print*, "Decreased number of adaptive ocean substeps to ",n_sub_cfl,". (ramp-up steps at: ",n_sub_rampup,", doy:",doy,")"
+             endif
+          endif
+       endif
+    endif
+    n_sub = max(n_sub_rampup,n_sub_cfl)
+    
+    !------------------------------------------------------------------------
+    ! set up sub-cycling of the ocean time step:
     ! run n_sub internal sub-steps of dt_full/n_sub, advancing a full coupling step
     !------------------------------------------------------------------------
     dt_full = dt
@@ -449,6 +474,10 @@ contains
         print *,'ocn time-step ramp-up: step ',nsub,'/',n_sub, ' | dt = ',dt/sec_day
       endif
 
+      if (l_adaptive_substep .and. n_sub.gt.1 .and. time_soy_ocn) then
+         print *,'internal ocn sub-step due to CFL: step', nsub,'/',n_sub
+      endif
+      
       !------------------------------------------------------------------------
       ! solve frictional-geostrophic balance equation
       !------------------------------------------------------------------------
