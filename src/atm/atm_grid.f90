@@ -31,7 +31,8 @@ module atm_grid
   use climber_grid, only: ni, nj, dlat
   use control, only : out_dir
   use atm_params, only : atm_mass, hatm, amas, ra, hcld_base, fcormin, i_fcorg, h_diff, i_hdiff_ref
-  use atm_params, only : l_p0_var, p0, ps0, pble, pblp, cp
+  use atm_params, only : i_diff_prof
+  use atm_params, only : l_p0_var, p0, ps0, cp, ptopdyn
   use smooth_atm_mod, only : smooth2
 
   implicit none
@@ -78,6 +79,7 @@ module atm_grid
   real(wp) :: cosu(jmc)
   real(wp) :: sinu(jmc)      
   real(wp) :: dxt(jm)
+  real(wp) :: dxtg(jm)    !! m, zonal spacing of cell means for gradients (area-mean cos(lat) of the row)
   real(wp) :: dxu(jmc)
   real(wp) :: sqr(im,jm)
   real(wp) :: esqr      !! Earth surface area
@@ -92,12 +94,11 @@ module atm_grid
        
   real(wp) :: plx(imc,jm)
   real(wp) :: plx_trop(imc,jm)   !! tropospheric (k<=km-2) zonal column mass
+  integer  :: kdif_top           !! highest layer with macro-diffusion: km-2 (top 0.2*p0) for i_diff_prof=0, km-1 for i_diff_prof=1,2,3 (the profile ends at the tropopause)
   real(wp) :: plx_dif(imc,jm)    !! tropospheric zonal column mass weighted by the vertical profile of the diffusivity, for implicit zonal diffusion
   real(wp) :: ply(im,jmc)
   real(wp) :: ply_trop(im,jmc)   !! tropospheric (k<=km-2) meridional column mass
   real(wp) :: ply_dif(im,jmc)    !! tropospheric meridional column mass weighted by the vertical profile of the diffusivity, for implicit meridional diffusion
-  real(wp) :: pblt(jm)      !! planetary boundary height in t-points
-  real(wp) :: pblu(jmc)     !! planetary boundary height in u-points
   integer :: k1(im,jm)  
   integer :: kweff(im,jm)  !! k-index for effective vertical velocity leve (w-grid)
   integer :: k1000
@@ -111,8 +112,12 @@ module atm_grid
 
   real(wp), allocatable :: pl(:)
   real(wp), allocatable :: dpl(:)
+  real(wp), allocatable :: rdpl(:)   ! 1/dpl
+  real(wp), allocatable :: ftop(:)   !! fraction of each layer below ptopdyn, the top of the geostrophic and thermal wind mass fluxes
   real(wp), allocatable :: zl(:)
   real(wp), allocatable :: zc(:)
+  real(wp), allocatable :: z3(:,:,:)    !! m, geometric height of the layer centres (pressure exp(-zc/hatm)*p0) from the hypsometric equation, set by vesta
+  real(wp), allocatable :: z3l(:,:,:)   !! m, the same for the level interfaces zl (kmc levels)
   real(wp), allocatable :: cheat(:,:)    !! column heat capacity, J/m2/K; see atm_grid_update
   real(wp), allocatable :: dplt(:,:,:)   !! layer mass at T-points, kg/m2 (dplx/dply are face quantities); used as the cell mass by the FCT advection
   real(wp), allocatable :: dplx(:,:,:)
@@ -136,7 +141,7 @@ contains
     implicit none
 
     integer :: i, j, k
-    real(wp) :: fcortp, fcorup
+    real(wp) :: fcortp, fcorup, cosm
     character(len=256) :: fnm
 
 
@@ -151,8 +156,12 @@ contains
     ! allocate
     allocate(pl(kmc))
     allocate(dpl(km))
+    allocate(rdpl(km))
+    allocate(ftop(km))
     allocate(zl(kmc))
     allocate(zc(km))
+    allocate(z3(im,jm,km))
+    allocate(z3l(im,jm,kmc))
     allocate(cheat(im,jm))
     allocate(dplt(im,jm,km))
     allocate(dplx(im,jm,km))
@@ -209,6 +218,18 @@ contains
       dxu(j) = dy*cosu(j)
     enddo
 
+    ! Grid spacing for gradients of cell means. The mean of a field that is linear across the pole,
+    ! T = a*R*cos(lat)*cos(lon), over a row is a*R*<cos(lat)>*cos(lon), with <cos(lat)> the area mean
+    ! of cos(lat) over the row (the distance of the row centroid from the axis), not cos at the cell
+    ! centre. A zonal difference of cell means therefore has to be divided by dy*<cos(lat)>, which is
+    ! 1.33x dxt on the polar rows, 1.04x on the next rows and 1 elsewhere.
+    ! dxt itself stays the geometric cell width used for areas, face lengths and fluxes.
+    do j=1,jm
+      ! <cos(lat)> = int cos^2 dlat / int cos dlat over the row
+      cosm = ((fiu(j)-fiu(j+1))/2._wp + (sin(2._wp*fiu(j))-sin(2._wp*fiu(j+1)))/4._wp) / (sinu(j)-sinu(j+1))
+      dxtg(j) = dy*cosm
+    enddo
+
     do j=1,jm
       do i=1,im
         sqr(i,j) = dxt(j)*dy
@@ -261,11 +282,6 @@ contains
       fcorua(j) = max(ABS(fcorup),fcormin)
     enddo
 
-    ! PBL thickness
-    do j=1,jm
-      pblt(j) = pblp-(pblp-pble)*cost(j)**2      
-      pblu(j) = pblp-(pblp-pble)*cosu(j)**2 
-    enddo       
 
     ! pressure levels
 
@@ -275,6 +291,13 @@ contains
    
     do k=1,km
       dpl(k) = pl(k)-pl(k+1)
+      rdpl(k) = 1._wp/dpl(k)
+    enddo
+
+    ! The geostrophic (ugb,vgb) and the thermal wind (uter,vter) mass fluxes are carried up to the
+    ! top pressure ptopdyn; the layer holding the top carries the part of it below the top.
+    do k=1,km
+      ftop(k) = max(0._wp, min(1._wp, (pl(k)-ptopdyn)*rdpl(k)))
     enddo
 
     ! model z-levels
@@ -288,6 +311,14 @@ contains
     do k=1,km
       zc(k) = 0.5_wp*(zl(k+1)+zl(k))
       exp_zc(k) = exp(-zc(k)/hatm)
+    enddo
+
+    ! geometric heights of the levels, z* until the first call of vesta
+    do k=1,km
+      z3(:,:,k) = zc(k)
+    enddo
+    do k=1,kmc
+      z3l(:,:,k) = zl(k)
     enddo
 
     ! k-index of selected pressure levels
@@ -315,6 +346,13 @@ contains
 
     ! initialize, needed by vesta
     kweff(:,:) = 4
+
+    ! highest layer reached by the macro-diffusion
+    if (i_diff_prof.ge.1) then
+      kdif_top = km-1
+    else
+      kdif_top = km-2
+    endif
 
     return
 
@@ -346,7 +384,7 @@ contains
     real(wp), intent(out  ) :: ps(:,:,:)
 
     integer :: i, j, k, n, imi, ipl
-    real(wp) :: dp, px, py
+    real(wp) :: dp, px, py, pxd, pyd, dpld
 
 
     zs = zsa_scale * zs
@@ -456,6 +494,10 @@ contains
         if (imi.lt.1) imi=im 
 
         px = (pzsa(i,j)+pzsa(imi,j))*0.5_wp
+        ! face surface pressure of the diffusive fluxes: the higher of the two surfaces, so that
+        ! only layers with air on both sides diffuse (below it one column has only its
+        ! extrapolated sub-surface profile)
+        pxd = min(pzsa(i,j),pzsa(imi,j))
 
         plx(i,j) = 0._wp
         plx_trop(i,j) = 0._wp
@@ -484,21 +526,21 @@ contains
           endif
           plx(i,j) = plx(i,j)+dplx(i,j,k)
           ! face layer mass weighted by the vertical profile of the macro-diffusivity,
-          ! decaying with height above the face surface (-hatm*log(px)) or above sea level
+          ! decaying with height above the face surface (-hatm*log(pxd)) or above sea level
+          dpld = max(0._wp,min(pl(k),pxd)-pl(k+1))*amas
           if (h_diff.gt.0._wp) then
             if (i_hdiff_ref.eq.1) then
-              dplx_dif(i,j,k) = dplx(i,j,k)*exp(-max(0._wp,zc(k)+hatm*log(px))/h_diff)
+              dplx_dif(i,j,k) = dpld*exp(-max(0._wp,zc(k)+hatm*log(pxd))/h_diff)
             else
-              dplx_dif(i,j,k) = dplx(i,j,k)*exp(-max(0._wp,zc(k))/h_diff)
+              dplx_dif(i,j,k) = dpld*exp(-max(0._wp,zc(k))/h_diff)
             endif
           else
-            dplx_dif(i,j,k) = dplx(i,j,k)
+            dplx_dif(i,j,k) = dpld
           endif
-          ! tropospheric column mass (diffusion is limited to k<=km-2, see adifa)
-          if (k.le.km-2) then
-            plx_trop(i,j) = plx_trop(i,j)+dplx(i,j,k)
-            plx_dif(i,j)  = plx_dif(i,j)+dplx_dif(i,j,k)
-          endif
+          ! tropospheric column mass (k<=km-2) and diffused column mass (k<=kdif_top, see adifa);
+          ! for i_diff_prof=1,2,3 dplx_dif/plx_dif are rebuilt every step from the tropopause (diff_prof_update)
+          if (k.le.km-2) plx_trop(i,j) = plx_trop(i,j)+dplx(i,j,k)
+          if (k.le.kdif_top) plx_dif(i,j) = plx_dif(i,j)+dplx_dif(i,j,k)
           ! orographic component
           dplxo(i,j,k) = max(0._wp,min(pl(k),max(pzsa(imi,j),pzsa(i,j)))-pl(k+1))*amas
         enddo
@@ -516,6 +558,7 @@ contains
       do j=2,jm
 
         py = (pzsa(i,j)+pzsa(i,j-1))*0.5_wp
+        pyd = min(pzsa(i,j),pzsa(i,j-1))
 
         ply(i,j) = 0._wp
         ply_trop(i,j) = 0._wp
@@ -530,20 +573,19 @@ contains
             dply(i,j,k) = (pl(k)-pl(k+1))*amas
           endif
           ply(i,j) = ply(i,j)+dply(i,j,k)
+          dpld = max(0._wp,min(pl(k),pyd)-pl(k+1))*amas
           if (h_diff.gt.0._wp) then
             if (i_hdiff_ref.eq.1) then
-              dply_dif(i,j,k) = dply(i,j,k)*exp(-max(0._wp,zc(k)+hatm*log(py))/h_diff)
+              dply_dif(i,j,k) = dpld*exp(-max(0._wp,zc(k)+hatm*log(pyd))/h_diff)
             else
-              dply_dif(i,j,k) = dply(i,j,k)*exp(-max(0._wp,zc(k))/h_diff)
+              dply_dif(i,j,k) = dpld*exp(-max(0._wp,zc(k))/h_diff)
             endif
           else
-            dply_dif(i,j,k) = dply(i,j,k)
+            dply_dif(i,j,k) = dpld
           endif
-          ! tropospheric column mass (diffusion is limited to k<=km-2, see adifa)
-          if (k.le.km-2) then
-            ply_trop(i,j) = ply_trop(i,j)+dply(i,j,k)
-            ply_dif(i,j)  = ply_dif(i,j)+dply_dif(i,j,k)
-          endif
+          ! tropospheric column mass (k<=km-2) and diffused column mass (k<=kdif_top, see adifa)
+          if (k.le.km-2) ply_trop(i,j) = ply_trop(i,j)+dply(i,j,k)
+          if (k.le.kdif_top) ply_dif(i,j) = ply_dif(i,j)+dply_dif(i,j,k)
           ! orographic component
           dplyo(i,j,k) = max(0._wp,min(pl(k),max(pzsa(i,j-1),pzsa(i,j)))-pl(k+1))*amas
         enddo
@@ -584,5 +626,110 @@ contains
     return
 
   end subroutine atm_grid_update
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  !   Subroutine :  diff_prof_update
+  !   Purpose    :  face layer masses of the macro-diffusion for the linear
+  !                 tropopause profile (i_diff_prof=1,2,3)
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine diff_prof_update(zsa, pzsa, htrop)
+
+    ! K(z) = K * max(0, 1 - (z-z_r)/(z_t-z_r)), zero at the tropopause z_t (mean htrop of the two columns) and
+    ! equal to 1 at the reference height z_r:
+    !   i_diff_prof=1: z_r = z_s, the face surface (the higher of the two surfaces, as for the face mass);
+    !   i_diff_prof=2: z_r = 0, sea level, so that K at the ground decreases linearly with surface elevation
+    !                  (as exp(-z/h_diff) with i_hdiff_ref=2); layers below the face surface carry no weight.
+    !   i_diff_prof=3: K(z) = K uniform from the face surface up to the tropopause z_t, zero above
+    !                  (same minimum diffused depth of 1 km above the surface).
+    ! z are the hypsometric geometric heights of the layer interfaces (z3l, mean of the two columns),
+    ! so that a pure thermal expansion of the column (tropopause pressure unchanged) leaves the weight of
+    ! every pressure layer unchanged; only a rise of the tropopause in pressure deepens the diffused column.
+    ! The weight of a layer is the exact height mean of the profile over its part above the face surface.
+    ! Offline on ERA-Interim (analysis/itsl0_rossby/trop_taper_era.jl) this profile fits the transient
+    ! eddy DSE and latent heat transports better than exp(-z/h_diff) (DSE rms 0.271 vs 0.291-0.308 PW,
+    ! LE 0.097 vs 0.10-0.11), with c_LE/c_DSE = 1.8. A 1 km rise of the tropopause in pressure raises the
+    ! eddy DSE transport by 3-5% (trop_rise_era.jl).
+    ! The layer masses are those of the pressure grid (dpld as in atm_grid_update), so the time-varying
+    ! profile enters only through the weights; plx_dif/ply_dif (implicit damping operator) follow.
+
+    implicit none
+
+    real(wp), intent(in) :: zsa(:,:)
+    real(wp), intent(in) :: pzsa(:,:)     !! relative surface pressure of the smoothed topography, as in atm_grid_update
+    real(wp), intent(in) :: htrop(:,:)
+
+    integer :: i, j, k, imi
+    real(wp) :: pxd, pyd, dpld, zs_f, zt_f, zr_f, w
+
+    !$omp parallel do private(i,j,k,imi,pxd,dpld,zs_f,zt_f,zr_f,w)
+    do j=1,jm
+      do i=1,im
+        imi = i-1
+        if (imi.lt.1) imi = im
+        pxd  = min(pzsa(i,j),pzsa(imi,j))
+        zs_f = max(zsa(i,j),zsa(imi,j))
+        zt_f = 0.5_wp*(htrop(i,j)+htrop(imi,j))
+        zr_f = merge(0._wp, zs_f, i_diff_prof.eq.2)
+        plx_dif(i,j) = 0._wp
+        do k=1,km
+          dpld = max(0._wp,min(pl(k),pxd)-pl(k+1))*amas
+          w = wlin(0.5_wp*(z3l(i,j,k)+z3l(imi,j,k)), 0.5_wp*(z3l(i,j,k+1)+z3l(imi,j,k+1)), zs_f, zr_f, zt_f, i_diff_prof.eq.3)
+          dplx_dif(i,j,k) = dpld*w
+          if (k.le.kdif_top) plx_dif(i,j) = plx_dif(i,j)+dplx_dif(i,j,k)
+        enddo
+      enddo
+    enddo
+    !$omp end parallel do
+    plx_dif(imc,:) = plx_dif(1,:)
+
+    !$omp parallel do private(i,j,k,pyd,dpld,zs_f,zt_f,zr_f,w)
+    do i=1,im
+      do j=2,jm
+        pyd  = min(pzsa(i,j),pzsa(i,j-1))
+        zs_f = max(zsa(i,j),zsa(i,j-1))
+        zt_f = 0.5_wp*(htrop(i,j)+htrop(i,j-1))
+        zr_f = merge(0._wp, zs_f, i_diff_prof.eq.2)
+        ply_dif(i,j) = 0._wp
+        do k=1,km
+          dpld = max(0._wp,min(pl(k),pyd)-pl(k+1))*amas
+          w = wlin(0.5_wp*(z3l(i,j,k)+z3l(i,j-1,k)), 0.5_wp*(z3l(i,j,k+1)+z3l(i,j-1,k+1)), zs_f, zr_f, zt_f, i_diff_prof.eq.3)
+          dply_dif(i,j,k) = dpld*w
+          if (k.le.kdif_top) ply_dif(i,j) = ply_dif(i,j)+dply_dif(i,j,k)
+        enddo
+      enddo
+    enddo
+    !$omp end parallel do
+    ply_dif(:,1)   = 0._wp
+    ply_dif(:,jmc) = 0._wp
+
+    return
+
+  contains
+
+    ! height mean over the part of the layer [zb,zt] above the surface zs of max(0, 1-(z-zr)/(ztr-zr)),
+    ! zr = reference height of the profile (zs or sea level); the diffused column reaches at least 1 km above zs.
+    ! uniform=.true. (i_diff_prof=3): profile = 1 from zs up to the tropopause, 0 above
+    pure function wlin(zb, zt, zs, zr, ztr, uniform) result(wm)
+      real(wp), intent(in) :: zb, zt, zs, zr, ztr
+      logical,  intent(in) :: uniform
+      real(wp) :: wm, lo, hi, d
+      lo = max(zb, zs)
+      if (zt.le.lo) then
+        wm = 0._wp
+        return
+      endif
+      d  = max(ztr-zr, zs-zr+1000._wp)  ! depth of the profile above zr
+      hi = min(zt, zr+d)
+      if (hi.le.lo) then
+        wm = 0._wp
+      else if (uniform) then
+        wm = (hi-lo)/(zt-lo)
+      else
+        wm = (hi-lo)*(1._wp-(0.5_wp*(lo+hi)-zr)/d)/(zt-lo)
+      endif
+    end function wlin
+
+  end subroutine diff_prof_update
 
 end module atm_grid

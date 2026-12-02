@@ -33,6 +33,7 @@ module smb_bias_corr_mod
    use coords, only : map_init, map_class, map_field
    use constants, only : map_gen
    use ncio
+   use grid_nc, only : grid_nc_write_map
 
    implicit none
 
@@ -68,17 +69,18 @@ contains
    write (i2,'(I4)') year_end_smb_ref+2000
    fnm = trim(out_dir)//"/CLIMBER-X_SMB_"//trim(grid%name)//"_clim_"//trim(i1)//"_"//trim(i2)//".nc"
    call nc_create(fnm)
-   call nc_open(fnm,ncid)
+   call nc_open(fnm,ncid,writable=.TRUE.)
    call nc_write_dim(fnm, "y", x=grid%G%y0, dx=grid%G%dy, nx=grid%G%ny,&
      axis="y", units="km", ncid=ncid)
    call nc_write_dim(fnm, "x", x=grid%G%x0, dx=grid%G%dx, nx=grid%G%nx,&
      axis="x", units="km", ncid=ncid)
    call nc_write(fnm,"phi",sngl(grid%lat), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],ncid=ncid)
    call nc_write(fnm,"lambda",sngl(grid%lon), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],ncid=ncid)
-   call nc_write(fnm,"smb", sngl(ann_smb_avg_ref), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],long_name="Climatology of annual surface mass balance",grid_mapping="polar_stereographic",units="kg/m2/yr",ncid=ncid) 
-   call nc_write(fnm,"prc", sngl(ann_prc_avg_ref), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],long_name="Climatology of annual precipitation",grid_mapping="polar_stereographic",units="kg/m2/yr",ncid=ncid) 
-   call nc_write(fnm,"evp", sngl(ann_evp_avg_ref), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],long_name="Climatology of annual sublimation",grid_mapping="polar_stereographic",units="kg/m2/yr",ncid=ncid) 
+   call nc_write(fnm,"smb", sngl(ann_smb_avg_ref), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],long_name="Climatology of annual surface mass balance",grid_mapping="crs",units="kg/m2/yr",ncid=ncid) 
+   call nc_write(fnm,"prc", sngl(ann_prc_avg_ref), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],long_name="Climatology of annual precipitation",grid_mapping="crs",units="kg/m2/yr",ncid=ncid) 
+   call nc_write(fnm,"evp", sngl(ann_evp_avg_ref), dims=["x","y"],start=[1,1],count=[grid%G%nx,grid%G%ny],long_name="Climatology of annual sublimation",grid_mapping="crs",units="kg/m2/yr",ncid=ncid) 
    call nc_close(ncid)
+   call grid_nc_write_map(fnm, grid, "x", "y", 1.d-3)
 
    return
 
@@ -141,7 +143,7 @@ contains
    ! create grid object
    spos = scan(trim(fnm),"/", BACK= .true.)+1
    ppos = scan(trim(fnm),".", BACK= .true.)-1
-   call grid_init(grid_ref,name=trim(fnm(spos:ppos)),mtype="latlon",units="degrees", &
+   call grid_init(grid_ref,name=trim(fnm(spos:ppos)),mtype="latlon",units="degrees",planet="Spherical Earth", &
      x0=real(lon(1),dp),dx=real(dlon,dp),nx=ni,y0=real(lat(1),dp),dy=real(dlat,dp),ny=nj)
 
    ! initialize map

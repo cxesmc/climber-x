@@ -47,14 +47,14 @@ module ocn_model
     use ocn_params, only : l_hosing, i_hosing_comp, l_flux_adj_atl, l_flux_adj_ant, l_flux_adj_pac, l_salinity_restore, l_q_geo
     use ocn_params, only : l_ocn_input_fix, i_ocn_input_fix, l_ocn_input_fix_write, ocn_input_fix_file
     use ocn_params, only : l_noise_fw, l_noise_flx
-    use ocn_params, only : tau_scale, ke_tau_coeff
+    use ocn_params, only : tau_scale, tau_scale_bcl, ke_tau_coeff
     use ocn_params, only : l_bering_flow
     use ocn_def, only : ocn_class
     use ocn_check, only : check_vel
 
     use eos_mod, only : eos
     use momentum_mod, only : momentum_init, momentum
-    use transport_ocn_mod, only : transport_init, transport
+    use transport_ocn_mod, only : transport_init, transport, transport_coef_update
     use hosing_mod, only : hosing_init, hosing_update
     use flux_adj_mod, only : flux_adj_init, flux_adj_update
     use noise_mod, only : noise_init, noise_fw_update, noise_flx_update
@@ -121,11 +121,24 @@ contains
       ! update ocean area and volume accounting for actual ocean fraction
       !------------------------------------------------------------------------
       call ocn_grid_update(ocn%f_ocn,ocn%z_ocn,ocn%grid)
+      ! coefficients of the transport that depend on the vertical grid
+      call transport_coef_update
 
       !------------------------------------------------------------------------
       ! adjust velocities and tracer concentrations after changes in ocean mask/volume
       !------------------------------------------------------------------------
       call ocn_grid_update_state(ocn%grid,ocn%ts,ocn%u)
+
+      ! recompute density from the updated tracers: newly wet cells were just filled from their neighbours, while
+      ! ocn%rho still holds the density of the old state (from the restart at the first step, with T=S=0 in cells that
+      ! were land there), which the momentum balance of the first step would otherwise use
+      do k=1,maxk
+        do j=1,maxj
+          do i=1,maxi
+            ocn%rho(i,j,k) = eos(ocn%ts(i,j,k,1),ocn%ts(i,j,k,2),zro(k))
+          enddo
+        enddo
+      enddo
 
       ! update flux adjustment to account for changes in ocean fraction
       if (l_flux_adj_atl .or. l_flux_adj_ant .or. l_flux_adj_pac) then
@@ -189,14 +202,14 @@ contains
         if (mask_ocn(i,j).eq.1) then
           ocn%tau(1,i,j) = tau_scale*ocn%stressxu(i,j)  ! N/m2
           ocn%tau(2,i,j) = tau_scale*ocn%stressyv(i,j)  ! N/m2
-          ocn%dtau_dz2(1,i,j) = 2._wp*ocn%stressxu(i,j)/dbl**2 !dzz  ! N/m4
-          ocn%dtau_dz2(2,i,j) = 2._wp*ocn%stressyu(i,j)/dbl**2 !dzz  ! N/m4
-          ocn%dtav_dz2(1,i,j) = 2._wp*ocn%stressxv(i,j)/dbl**2 !dzz  ! N/m4
-          ocn%dtav_dz2(2,i,j) = 2._wp*ocn%stressyv(i,j)/dbl**2 !dzz  ! N/m4
+          ocn%dtau_dz2(1,i,j) = tau_scale_bcl*2._wp*ocn%stressxu(i,j)/dbl**2 !dzz  ! N/m4
+          ocn%dtau_dz2(2,i,j) = tau_scale_bcl*2._wp*ocn%stressyu(i,j)/dbl**2 !dzz  ! N/m4
+          ocn%dtav_dz2(1,i,j) = tau_scale_bcl*2._wp*ocn%stressxv(i,j)/dbl**2 !dzz  ! N/m4
+          ocn%dtav_dz2(2,i,j) = tau_scale_bcl*2._wp*ocn%stressyv(i,j)/dbl**2 !dzz  ! N/m4
           ! compute wind stress from magnitude of surface wind: tau = Cd*rho_a*V^2
           tau = 1.3e-3_wp*1.3_wp*ocn%wind(i,j)**2
           ! kinetic energy input into the ocean by wind stress, proportional to tau^(3/2), only over ice-free fraction
-          ocn%ke_tau(i,j) = ocn%f_ocn2(i,j)/ocn%f_ocn(i,j)*(1._wp-ocn%f_sic(i,j))*ke_tau_coeff*tau**1.5_wp / sqrt(rho0) * dt  ! J/m2 or kg/s2
+          ocn%ke_tau(i,j) = (1._wp-ocn%f_sic(i,j))*ke_tau_coeff*tau**1.5_wp / sqrt(rho0) * dt  ! J/m2 or kg/s2
         else
           ocn%tau(1,i,j) = 0._wp
           ocn%tau(2,i,j) = 0._wp
@@ -497,9 +510,9 @@ contains
       ! tracer transport (advection+diffusion+convection)
       !------------------------------------------------------------------------
       !$ time1 = omp_get_wtime()
-      call transport(ocn%l_tracers_trans,ocn%l_tracers_isodiff,ocn%grid%l_large_vol_change, &
+      call transport(ocn%l_tracers_trans, &
                     ocn%u,ocn%ke_tau,ocn%flx_sur,ocn%flx_bot,ocn%f_ocn,ocn%mask_coast,ocn%z_ocn_max, &
-                    ocn%ts,ocn%rho,ocn%nconv,ocn%dconv,ocn%kven,ocn%dven,ocn%conv_pe,ocn%fds,ocn%zds, &
+                    ocn%ts,ocn%rho,ocn%nconv,ocn%dconv,ocn%kven,ocn%dven,ocn%dconv_int,ocn%hconv_int,ocn%conv_pe,ocn%fds,ocn%zds, &
                     ocn%mld,ocn%fdx,ocn%fdy,ocn%fdz,ocn%fax,ocn%fay,ocn%faz,ocn%dts_dt_adv,ocn%dts_dt_diff, ocn%error)
       !$ time2 = omp_get_wtime()
       !$ if(print_omp) print *,'transport',time2-time1
@@ -559,7 +572,7 @@ contains
     ! diagnose free surface elevation, needed by sea ice 
     !------------------------------------------------------------------------
     !$ time1 = omp_get_wtime()
-    call free_surface(ocn%rho, ocn%ssh, ocn%error)
+    call free_surface(ocn%rho, ocn%ub, ocn%psi, ocn%tau, ocn%f_ocn, ocn%ssh)
     !$ time2 = omp_get_wtime()
     !$ if(print_omp) print *,'free surface',time2-time1
 
@@ -578,10 +591,14 @@ contains
     !$ time1 = omp_get_wtime()
     if (time_soy_ocn) sst_min_act(:,:) = ocn%ts(:,:,maxk,1)
     if (time_soy_ocn) sst_max_act(:,:) = ocn%ts(:,:,maxk,1)
-    where (ocn%ts(:,:,maxk,1).lt.ocn%sst_min) sst_min_act = ocn%ts(:,:,maxk,1)
-    where (ocn%ts(:,:,maxk,1).gt.ocn%sst_max) sst_max_act = ocn%ts(:,:,maxk,1)
+    ! running extremes of the current year (compared against the running values, not last year's)
+    where (ocn%ts(:,:,maxk,1).lt.sst_min_act) sst_min_act = ocn%ts(:,:,maxk,1)
+    where (ocn%ts(:,:,maxk,1).gt.sst_max_act) sst_max_act = ocn%ts(:,:,maxk,1)
     if (time_eoy_ocn) ocn%sst_min = sst_min_act 
     if (time_eoy_ocn) ocn%sst_max = sst_max_act
+
+    ! annual mean runoff of the completed year (accumulated in cmn_to_ocn)
+    if (time_eoy_ocn) ocn%runoff_ann = ocn%runoff_ann_act
     !$ time2 = omp_get_wtime()
     !$ if(print_omp) print *,'sst',time2-time1
 
@@ -602,7 +619,7 @@ contains
     implicit none
 
     type(ocn_class), intent(out) :: ocn
-    real(wp), dimension(:,:), intent(in) :: f_ocn   !! ocean fraction including floating ice
+    real(wp), dimension(:,:), intent(in) :: f_ocn   !! ocean fraction
     real(wp), dimension(:,:), intent(in) :: z_ocn   !! 'real' ocean bathymetry [m]
     real(wp), dimension(:,:), intent(in) :: z_ocn_max   !! 'real' ocean bathymetry [m]
     integer, dimension(:,:), intent(in) :: mask_coast   !! 'real' ocean bathymetry [m]
@@ -671,8 +688,6 @@ contains
     ! default is to transport all tracers, can be changed by bgc
     ocn%l_tracers_trans = .true.
     allocate(idx_tracers_trans(n_tracers_tot))
-    ! default is to apply isopycnal diffusion to all tracers, can be changed by bgc
-    ocn%l_tracers_isodiff = .true.
     
 
     !------------------------------------------------------------------------
@@ -681,7 +696,7 @@ contains
     if (l_ocn_input_fix .and. i_ocn_input_fix.eq.2) then
     
       fnm = trim(ocn_input_fix_file)
-      call nc_open(fnm,ncid)
+      call nc_open(fnm,ncid,writable=.FALSE.)
       call nc_read(fnm,"stressxu   ",ocn%daily_input_save%stressxu   ,ncid=ncid)
       call nc_read(fnm,"stressyv   ",ocn%daily_input_save%stressyv   ,ncid=ncid)
       call nc_read(fnm,"stressxv   ",ocn%daily_input_save%stressxv   ,ncid=ncid)
@@ -868,8 +883,13 @@ contains
       ocn%saln0 = sum(ocn%ts(:,:,:,2)*ocn%grid%ocn_vol(:,:,:))/ocn%grid%ocn_vol_tot ! psu
     endif
     
-    ocn%sst_min = ocn%ts(:,:,maxk,1)-1._wp
-    ocn%sst_max = ocn%ts(:,:,maxk,1)+1._wp
+    if (.not.ocn_restart) then
+      ! last year's statistics, otherwise read from the restart file
+      ocn%sst_min = ocn%ts(:,:,maxk,1)-1._wp
+      ocn%sst_max = ocn%ts(:,:,maxk,1)+1._wp
+      ocn%runoff_ann = 0._wp
+    endif
+    ocn%runoff_ann_act = 0._wp
 
     ! compute density
     do i=1,maxi
@@ -887,6 +907,8 @@ contains
         ocn%kven(i,j) = 0
         ocn%dconv(i,j) = 0._wp
         ocn%dven(i,j) = 0._wp
+        ocn%dconv_int(i,j) = 0._wp
+        ocn%hconv_int(i,j) = 0._wp
         ocn%z_brines(i,j) = 0._wp
         ocn%conv_pe(i,j) = 0._wp
         ocn%fds(i,j) = 0._wp
@@ -906,7 +928,31 @@ contains
     ocn%bmelt_grd   = 0._wp 
     ocn%bmelt_flt   = 0._wp 
     ocn%bmelt       = 0._wp 
-    ocn%fw_dhdt_ice = 0._wp 
+    ocn%fw_dhdt_ice = 0._wp
+
+    ! bring the grid to the state ocn_grid_update produces, as at every start of year: ocn_grid_init
+    ! leaves grid%mask_c unset and builds the levels with different round-off, which the coupling
+    ! (cmn%mask_ocn_bmb, z_ocn_bmb) and the first-year volume change (ocn_vol_old) would otherwise see
+    ocn%f_ocn = f_ocn
+    ocn%grid%ocn_vol_tot_real = ocn_vol_tot_real
+    call ocn_grid_update(ocn%f_ocn,ocn%z_ocn,ocn%grid)
+
+    if (ocn_restart) then
+      ! the update above takes the restart's ocn_vol as the old grid, so a geometry change between the
+      ! restart and this run (e.g. PI restart -> LGM) is seen here and not at the first start of year:
+      ! fill newly wet cells (T=S=0 in the restart), conserve tracer inventories and adjust velocities now.
+      call ocn_grid_update_state(ocn%grid,ocn%ts,ocn%u)
+      do i=1,maxi
+        do j=1,maxj
+          do k=1,maxk
+            ocn%rho(i,j,k) = eos(ocn%ts(i,j,k,1),ocn%ts(i,j,k,2),zro(k))
+          enddo
+        enddo
+      enddo
+      if (i_saln0.eq.2) then
+        ocn%saln0 = sum(ocn%ts(:,:,:,2)*ocn%grid%ocn_vol(:,:,:))/ocn%grid%ocn_vol_tot ! psu
+      endif
+    endif
 
     ! initialize variables for frictional geostrophic balance equation
     call momentum_init
@@ -975,12 +1021,10 @@ contains
 
 
     allocate(ocn%l_tracers_trans(n_tracers_tot))
-    allocate(ocn%l_tracers_isodiff(n_tracers_tot))
 
     allocate(ocn%z_ocn_max(maxi,maxj))
     allocate(ocn%z_ocn(maxi,maxj))
     allocate(ocn%f_ocn(maxi,maxj))
-    allocate(ocn%f_ocn2(maxi,maxj))
     allocate(ocn%f_sic(maxi,maxj))
     allocate(ocn%mask_coast(maxi,maxj))
 
@@ -1019,6 +1063,8 @@ contains
     allocate(ocn%dts_dt_diff(maxi,maxj,maxk,n_tracers_tot), source=0._wp)
     allocate(ocn%sst_min(maxi,maxj))
     allocate(ocn%sst_max(maxi,maxj))
+    allocate(ocn%runoff_ann(maxi,maxj))
+    allocate(ocn%runoff_ann_act(maxi,maxj))
     allocate(ocn%flx_sur(maxi,maxj,n_tracers_tot))
     allocate(ocn%flx_bot(maxi,maxj,n_tracers_tot))
     allocate(ocn%tau(2,maxi,maxj))
@@ -1032,11 +1078,13 @@ contains
     allocate(ocn%flx_noise(maxi,maxj))
     allocate(ocn%psi(0:maxi,0:maxj))
     allocate(ocn%ke_tau(maxi,maxj))
-    allocate(ocn%mld(maxi,maxj))
+    allocate(ocn%mld(maxi,maxj), source=0._wp)
     allocate(ocn%nconv(maxi,maxj))
     allocate(ocn%kven(maxi,maxj))
     allocate(ocn%dconv(maxi,maxj))
     allocate(ocn%dven(maxi,maxj))
+    allocate(ocn%dconv_int(maxi,maxj))
+    allocate(ocn%hconv_int(maxi,maxj))
     allocate(ocn%z_brines(maxi,maxj))
     allocate(ocn%conv_pe(maxi,maxj))
     allocate(ocn%fds(maxi,maxj))
@@ -1109,7 +1157,7 @@ contains
     
       fnm = trim(out_dir)//"/ocn_input_fix.nc"
       call nc_create(fnm)
-      call nc_open(fnm,ncid)
+      call nc_open(fnm,ncid,writable=.TRUE.)
       call nc_write_dim(fnm,"lon",x=lon,axis="x",ncid=ncid)
       call nc_write_dim(fnm,"lat",x=lat,axis="y",ncid=ncid)
       call nc_write_dim(fnm,"day",x=1._wp,dx=1._wp,nx=nday_year,units="doy",ncid=ncid)
@@ -1157,7 +1205,6 @@ contains
     deallocate(ocn%z_ocn_max)
     deallocate(ocn%z_ocn)
     deallocate(ocn%f_ocn)
-    deallocate(ocn%f_ocn2)
     deallocate(ocn%f_sic)
     deallocate(ocn%mask_coast)
 
@@ -1202,6 +1249,8 @@ contains
     deallocate(ocn%kven)
     deallocate(ocn%dconv)
     deallocate(ocn%dven)
+    deallocate(ocn%dconv_int)
+    deallocate(ocn%hconv_int)
     deallocate(ocn%z_brines)
     deallocate(ocn%conv_pe)
     deallocate(ocn%fds)
@@ -1256,11 +1305,15 @@ contains
     if (age_tracer) then
       call nc_write(fnm,"age",    ocn%ts(:,:,:,i_age),  dims=["lon ","lat ","zro "],long_name="age tracer fields",units="/")
     endif
-    if (age_tracer) then
+    if (dye_tracer) then
       call nc_write(fnm,"dye",    ocn%ts(:,:,:,i_dye),  dims=["lon ","lat ","zro "],long_name="dye tracer fields",units="/")
     endif
 
     call nc_write(fnm,"fw_glob", ocn%fw_glob,   dims=["c"],long_name="net ocean freshwater flux",units="kg/m2/s")
+    call nc_write(fnm,"mld", ocn%mld,   dims=["lon  ","lat  "],long_name="mixed layer depth from the mixed layer scheme (boundary layer of the diffusion at the next step)",units="m")
+    call nc_write(fnm,"sst_min", ocn%sst_min, dims=["lon  ","lat  "],long_name="minimum surface layer temperature of the last year",units="degC")
+    call nc_write(fnm,"sst_max", ocn%sst_max, dims=["lon  ","lat  "],long_name="maximum surface layer temperature of the last year",units="degC")
+    call nc_write(fnm,"runoff_ann", ocn%runoff_ann, dims=["lon  ","lat  "],long_name="annual mean runoff into the ocean of the last year",units="kg/m2/s")
 
    return
 
@@ -1287,7 +1340,7 @@ contains
     call nc_read(fnm,"u",     ocn%u(:,0:maxi,0:maxj,1:maxk))
     call nc_read(fnm,"ub",    ocn%ub(:,0:maxi,0:maxj))
     ocn%ub(:,maxi+1,0:maxj) = ocn%ub(:,1,0:maxj)
-    call nc_read(fnm,"ts",    ocn%ts(:,:,:,1:2))    ! temperature and salinity
+    call nc_read(fnm,"ts",    ocn%ts(:,:,:,1:2),start=[1,1,1,1],count=[maxi,maxj,maxk,2])    ! temperature and salinity
 
     if (age_tracer) then
       if (nc_exists_var(fnm,"age")) then
@@ -1306,6 +1359,16 @@ contains
     endif
 
     call nc_read(fnm,"fw_glob",   ocn%fw_glob)
+
+    if (nc_exists_var(fnm,"mld")) then
+      call nc_read(fnm,"mld",   ocn%mld)
+    else
+      ocn%mld = 0._wp   ! older restart files: no boundary layer at the first step
+    endif
+
+    call nc_read(fnm,"sst_min", ocn%sst_min)
+    call nc_read(fnm,"sst_max", ocn%sst_max)
+    call nc_read(fnm,"runoff_ann", ocn%runoff_ann)
 
     print *,'read restart file ',fnm
 

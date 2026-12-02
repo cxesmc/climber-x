@@ -74,6 +74,7 @@ module geo_def
       real(wp), dimension(:,:), allocatable :: h_ice_eq  !! ice thickness associated with equilibrium bedrock elevation [m]
       real(wp), dimension(:,:), allocatable :: rsl     !! relative sea level [m]
       integer, dimension(:,:), allocatable :: mask        !! ice/land/ocean/floating ice mask (following sicopolis convention)
+      integer, dimension(:,:), allocatable :: mask_prev   !! mask at entry to the last geo_update, from which mask was derived (restart)
       real(wp), dimension(:,:), allocatable :: z_bed  !! bedrock elevation [m]
       real(wp), dimension(:,:), allocatable :: z_bed_eq  !! equilibrium bedrock elevation (can deviate from h_bed_ref due to ice history) [m]
       real(wp), dimension(:,:), allocatable :: z_bed_rel  !! isostatically relaxed bedrock elevation for icefree conditions [m]
@@ -102,14 +103,13 @@ module geo_def
       type(grid_class) :: grid
       real(wp), dimension(:,:), allocatable :: f_ocn0     !! ocean fraction for present day sea level
       real(wp), dimension(:,:), allocatable :: f_lnd0     !! land fraction for present day sea level (1-ocean fraction)
-      real(wp), dimension(:,:), allocatable :: f_ocn      !! ocean fraction including floating ice
-      real(wp), dimension(:,:), allocatable :: f_ocn2     !! ocean fraction excluding floating ice
+      real(wp), dimension(:,:), allocatable :: f_ocn      !! ocean fraction
+      integer, dimension(:,:), allocatable :: mask_ocn   !! coarse ocean mask from ocn_mask (1 = ocean, 0 = land)
       real(wp), dimension(:,:), allocatable :: f_lnd     !! land fraction (1-ocean fraction)
       real(wp), dimension(:,:), allocatable :: f_lake    !! total lake fraction
       real(wp), dimension(:,:,:), allocatable :: f_lake_n  !! lakes fraction
       real(wp), dimension(:,:), allocatable :: f_ice     !! ice sheet fraction 
       real(wp), dimension(:,:), allocatable :: f_ice_grd     !! grounded ice sheet fraction 
-      real(wp), dimension(:,:), allocatable :: f_ice_flt     !! floating ice sheet fraction 
       real(wp), dimension(:,:), allocatable :: z_sur     !! grid cell mean surface elevation [m]
       real(wp), dimension(:,:), allocatable :: z_sur_std     !! standard deviation of grid cell surface elevation [m]
       real(wp), dimension(:,:), allocatable :: z_sur_smooth_std     !! standard deviation of smoothed grid cell surface elevation [m]
@@ -117,6 +117,7 @@ module geo_def
       real(wp), dimension(:,:), allocatable :: z_ocn_min     !! grid cell min elevation of ocean part [m]
       real(wp), dimension(:,:), allocatable :: z_ocn_max     !! grid cell max elevation of ocean part [m]
       real(wp), dimension(:,:), allocatable :: z_ocn_max_q   !! grid cell quantile elevation of ocean part [m]
+      real(wp), dimension(:,:), allocatable :: z_ocn_min_q   !! grid cell deep-side quantile elevation of ocean part [m]
       real(wp), dimension(:,:), allocatable :: z_veg     !! grid cell mean elevation of ice-free land part [m]
       real(wp), dimension(:,:), allocatable :: z_veg_min     !! grid cell max elevation of ice-free land part [m]
       real(wp), dimension(:,:), allocatable :: z_veg_max     !! grid cell min elevation of ice-free land part [m]
@@ -146,6 +147,12 @@ module geo_def
       integer, dimension(:,:), allocatable :: i_runoff, j_runoff
       integer, dimension(:,:), allocatable :: i_runoff_veg, j_runoff_veg 
       integer, dimension(:,:), allocatable :: i_runoff_ice, j_runoff_ice
+      ! all runoff destinations of a cell, most frequent first (index 1 = i_runoff*, j_runoff*), and the fraction of the
+      ! cell's runoff each receives; one destination with fraction 1 unless l_runoff_frac
+      integer, dimension(:,:,:), allocatable :: i_runoff_dst, j_runoff_dst
+      integer, dimension(:,:,:), allocatable :: i_runoff_veg_dst, j_runoff_veg_dst
+      integer, dimension(:,:,:), allocatable :: i_runoff_ice_dst, j_runoff_ice_dst
+      real(wp), dimension(:,:,:), allocatable :: f_runoff_dst, f_runoff_veg_dst, f_runoff_ice_dst
       integer, dimension(:,:), allocatable :: drain_basins_ocn 
       integer, dimension(:), allocatable :: idivide_pac_atl 
       integer, dimension(:), allocatable :: idivide_atl_indpac

@@ -35,11 +35,12 @@ module geo_mod
   use ncio
   use geo_params, only : i_geo, geo_ref_file, i_z_bed_std, z_bed_std_const, z_bed_std_file, geo_eq_file, i_equilibrium, l_z_bed_ini_eq, dz_bed_ini
   use geo_params, only : z_bed_rel_file, sigma_filter
-  use geo_params, only : geo_params_init, l_connect_ocn, f_crit, n_coast_cells, i_fix_cell_grl
+  use geo_params, only : geo_params_init, f_crit, n_coast_cells, i_fix_cell_grl
   use geo_params, only : h_ice_min
   use geo_params, only : l_close_hudson, l_close_baltic
   use geo_params, only : lon_ocn_origin, lat_ocn_origin
   use geo_params, only : l_write_timer
+  use geo_params, only : l_runoff_frac, n_runoff_dst
   use geo_grid, only : geo_grid_init
   use geo_grid, only : ni, nj, ni_topo, nj_topo, n_topo_sur, lon ,lat, lon_topo, lat_topo, area, area_dp
   use geo_grid, only : i0_topo, i1_topo, j0_topo, j1_topo, i_lowres, j_lowres
@@ -49,23 +50,23 @@ module geo_mod
   use fill_ocean_mod, only : fill_ocean
   use topo_fill_mod, only : topo_fill
   use topo_filter_mod, only : topo_filter
-  use vilma_model, only : vilma_init, vilma_update, vilma_end, vilma_write_restart
-  use fastearth_model, only : fastearth_init, fastearth_update, fastearth_end, fastearth_write_restart
+  use vilma1_model, only : vilma1_init, vilma1_update, vilma1_end, vilma1_write_restart
+  use vilma2_model, only : vilma2_init, vilma2_update, vilma2_end, vilma2_write_restart
   use gia_mod, only : gia_init, gia_update
   use q_geo_mod, only : geo_heat
   use sed_mod, only : sed
-  use connect_ocn_mod, only : connect_ocn
+  use ocn_mask_mod, only : ocn_mask
   use fix_runoff_mod, only : fix_runoff, fix_runoff_lake
   use hires_to_lowres_mod, only : hires_to_lowres
   use coast_cells_mod, only : coast_cells
   use drainage_basins_mod, only : drainage_basins
-  use hypso_topo_mod, only : hypso_topo, hypso_topo_factor, n_hypso, n_coral_fine, n_topo_update
+  use hypso_topo_mod, only : hypso_topo, hypso_topo_factor, n_hypso, n_coral_fine
   !$ use omp_lib
 
   implicit none
 
    private
-   public :: geo_init, geo_update, geo_end
+   public :: geo_init, geo_update, geo_derive, geo_end
    public :: geo_write_restart
 
 contains
@@ -135,6 +136,7 @@ contains
     allocate( geo%hires%h_ice_eq(ni_topo,nj_topo))
     allocate( geo%hires%rsl(ni_topo,nj_topo))
     allocate( geo%hires%mask(ni_topo,nj_topo))
+    allocate( geo%hires%mask_prev(ni_topo,nj_topo))
     allocate( geo%hires%q_geo(ni_topo,nj_topo))
     allocate( geo%hires%q_geo_ice(ni_topo,nj_topo))
     allocate( geo%hires%h_sed(ni_topo,nj_topo))
@@ -155,12 +157,11 @@ contains
     allocate(geo%f_ocn0(ni,nj))
     allocate(geo%f_lnd0(ni,nj))
     allocate(geo%f_ocn(ni,nj))
-    allocate(geo%f_ocn2(ni,nj))
+    allocate(geo%mask_ocn(ni,nj))
     allocate(geo%f_lnd(ni,nj))
     allocate(geo%f_lake(ni,nj))
     allocate(geo%f_ice(ni,nj))
     allocate(geo%f_ice_grd(ni,nj))
-    allocate(geo%f_ice_flt(ni,nj))
     allocate(geo%z_sur(ni,nj))
     allocate(geo%z_sur_std(ni,nj))
     allocate(geo%z_sur_smooth_std(ni,nj))
@@ -168,6 +169,7 @@ contains
     allocate(geo%z_ocn_min(ni,nj))
     allocate(geo%z_ocn_max(ni,nj))
     allocate(geo%z_ocn_max_q(ni,nj))
+    allocate(geo%z_ocn_min_q(ni,nj))
     allocate(geo%z_veg(ni,nj))
     allocate(geo%z_veg_min(ni,nj))
     allocate(geo%z_veg_max(ni,nj))
@@ -226,7 +228,7 @@ contains
         geo%hires%z_bed_std = z_bed_std
       else
         ! different grid, map 
-        call grid_init(grid_z_bed_std,name="z_bed_std",mtype="latlon",units="degrees", x=real(lon_z_bed_std,dp),y=real(lat_z_bed_std,dp))
+        call grid_init(grid_z_bed_std,name="z_bed_std",mtype="latlon",units="degrees",planet="Spherical Earth", x=real(lon_z_bed_std,dp),y=real(lat_z_bed_std,dp))
         call map_init(maps_z_bed_std_to_geo,grid_z_bed_std,geo%hires%grid,method="bil",gen=map_gen,fldr="maps",load=.TRUE.,clean=.FALSE.)
         call map_field(maps_z_bed_std_to_geo,"z_bed_std",z_bed_std,geo%hires%z_bed_std,stat="mean",missing_value=-9999._dp)
       endif
@@ -246,6 +248,12 @@ contains
       !------------------------------------------------------------------------
       call geo_read_restart(trim(restart_in_dir)//"/geo_restart.nc",geo)
 
+      if (.not.flag_lakes) then
+        ! no lakes, as in the initialisation below (geo_update does not set these without lakes)
+        geo%n_lakes = 0
+        geo%hires%z_lake = 0._wp
+      endif
+
     else  
 
       !-------------------------------------------------------------------
@@ -260,6 +268,11 @@ contains
         geo%hires%z_bed = geo%hires%z_bed + dz_bed_ini
       else
         ! different grid, compute anomalies and add on top of reference bedrock elevation
+        if (any(shape(z_bed).ne.shape(z_bed_ref))) then
+          print *,'ERROR: fake_geo_ref_file must be on the same grid as fake_geo_const/var_file'
+          print *,'shape z_bed, z_bed_ref:',shape(z_bed),shape(z_bed_ref)
+          stop
+        endif
         allocate(z_bed_anom(geo%hires%grid%G%nx,geo%hires%grid%G%ny))
         call map_init(maps_bndgeo_to_geo,bnd_geo_grid,geo%hires%grid,method="bil",gen=map_gen,fldr="maps",load=.TRUE.,clean=.FALSE.)
         call map_field(maps_bndgeo_to_geo,"z_bed",z_bed-z_bed_ref,z_bed_anom,stat="mean",missing_value=-9999._dp)
@@ -515,7 +528,7 @@ contains
       else
         ! generate grid object
         ppos = scan(trim(z_bed_rel_file),".", BACK= .true.)-1
-        call grid_init(grid_rel,name=trim(z_bed_rel_file(7:ppos)),mtype="latlon",units="degrees", &
+        call grid_init(grid_rel,name=trim(z_bed_rel_file(7:ppos)),mtype="latlon",units="degrees",planet="Spherical Earth", &
           x0=real(lon_rel(1),dp),dx=real(dlon_rel,dp),nx=ni_rel,y0=real(lat_rel(1),dp),dy=real(dlat_rel,dp),ny=nj_rel)
 
         allocate( tmp(ni_rel,nj_rel) )
@@ -556,13 +569,21 @@ contains
     endif
 
     !-------------------------------------------------------------------
-    ! initialize VILMA
+    ! initialize solid Earth model (VILMA1 or VILMA2)
     !-------------------------------------------------------------------
     if (flag_geo .and. i_geo.eq.2) then
-      call vilma_init(geo%hires%grid, geo%hires%z_bed_eq, geo%hires%h_ice_eq, geo%hires%h_ice)
+      call vilma1_init(geo%hires%grid, geo%hires%z_bed_eq, geo%hires%h_ice_eq, geo%hires%h_ice)
     endif
     if (flag_geo .and. i_geo.eq.3) then
-      call fastearth_init(geo%hires%grid, geo%hires%z_bed_eq, geo%hires%h_ice_eq, geo%hires%h_ice)
+      call vilma2_init(geo%hires%grid, geo%hires%z_bed_eq, geo%hires%h_ice_eq)
+    endif
+
+    if (.not.geo_restart) then
+      ! the initial mask is the one the first derivation (geo_derive at the end of the
+      ! initialisation) starts from; no ice volume handed on yet
+      geo%hires%mask_prev = geo%hires%mask
+      geo%V_ice_af = 0._wp
+      geo%d_sea_level = 0._wp
     endif
 
     print*
@@ -582,15 +603,36 @@ contains
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine geo_update(geo)
 
+  ! A geo update: advance sea level and the solid Earth (geo_step), then derive the masks,
+  ! topographies, fractions and runoff routing from the new state (geo_derive).
+
   implicit none
 
   type(geo_class), intent(inout) :: geo
 
-  integer :: i, j, n
-  logical :: l_was_ice_grd
-  real(wp) :: A_bering, dx
-  logical, save :: firstcall = .true.
-  integer, save :: n_hypso_topo_call = 0
+
+  ! the mask the derivation starts from (part of the restart, so that the initialisation of a
+  ! restart derives exactly the same state as this update)
+  geo%hires%mask_prev = geo%hires%mask
+
+  call geo_step(geo)
+
+  call geo_derive(geo)
+
+  return
+
+  end subroutine geo_update
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  ! Subroutine :  g e o _ s t e p
+  ! Purpose    :  advance sea level and bedrock elevation by one geo time step
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine geo_step(geo)
+
+  implicit none
+
+  type(geo_class), intent(inout) :: geo
 
   !$ real(wp) :: time1,time2
 
@@ -625,25 +667,21 @@ contains
 
     else if (i_geo==2) then
       !-------------------------------------------------------------------
-      ! VILMA solid Earth model
+      ! VILMA1 solid Earth model
 
-      if (.not.firstcall) then
-        ! takes current ice load (thickness) as input
-        ! returns relative sea level and new bedrock elevation
-        call vilma_update(geo%hires%grid, geo%hires%h_ice, & ! in
-          geo%hires%rsl, geo%hires%z_bed)    ! out
-      endif
+      ! takes current ice load (thickness) as input
+      ! returns relative sea level and new bedrock elevation
+      call vilma1_update(geo%hires%grid, geo%hires%h_ice, & ! in
+        geo%hires%rsl, geo%hires%z_bed)    ! out
 
     else if (i_geo==3) then
       !-------------------------------------------------------------------
-      ! FastEarth3D solid Earth model
+      ! VILMA2 solid Earth model
 
-      if (.not.firstcall) then
-        ! takes current ice load (thickness) as input
-        ! returns relative sea level and new bedrock elevation
-        call fastearth_update(geo%hires%h_ice, &  ! in
-          geo%hires%rsl, geo%hires%z_bed)    ! out
-      endif
+      ! takes current ice load (thickness) as input
+      ! returns relative sea level and new bedrock elevation
+      call vilma2_update(geo%hires%h_ice, &  ! in
+        geo%hires%rsl, geo%hires%z_bed)    ! out
 
     endif
     !$ time2 = omp_get_wtime()
@@ -664,6 +702,31 @@ contains
     endwhere
   endif
 
+  return
+
+  end subroutine geo_step
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  ! Subroutine :  g e o _ d e r i v e
+  ! Purpose    :  derive masks, topographies, surface fractions, lakes, runoff routing and
+  !               seafloor hypsometry from bedrock elevation, ice thickness, sea level and the
+  !               previous mask (geo%hires%mask_prev, which sets the grounded/floating hysteresis).
+  !               A pure function of state: used by every geo update and at initialisation.
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine geo_derive(geo)
+
+  implicit none
+
+  type(geo_class), intent(inout) :: geo
+
+  integer :: i, j, n, nd
+  integer, allocatable :: idst(:,:,:), jdst(:,:,:)
+  logical :: l_was_ice_grd
+  real(wp) :: A_bering, dx
+
+  !$ real(wp) :: time1,time2
+
   !-------------------------------------------------------------------
   ! derive ocean/land/ice mask and topography
   !-------------------------------------------------------------------
@@ -671,7 +734,7 @@ contains
   !$omp parallel do private(i,j,l_was_ice_grd)
   do j=1,nj_topo
     do i=1,ni_topo
-      l_was_ice_grd = geo%hires%mask(i,j)==0
+      l_was_ice_grd = geo%hires%mask_prev(i,j)==0
       ! initially land everywhere
       geo%hires%mask(i,j) = 1 
       ! preliminary set all ice to grounded
@@ -733,15 +796,13 @@ contains
   !$ if(l_write_timer) print *,'topo_filter',time2-time1
 
   !-------------------------------------------------------------------
-  ! compute ocean fraction of coarse grid and make sure all ocean cells are connected
+  ! coarse ocean mask: threshold, strait closures, topology repair and connectivity
   !-------------------------------------------------------------------
-  if (l_connect_ocn) then
-    !$ time1 = omp_get_wtime()
-    call connect_ocn(geo%hires%mask,real(geo%grid%G%x,wp),real(geo%grid%G%y,wp),lon_ocn_origin,lat_ocn_origin, &
-      geo%f_ocn) 
-    !$ time2 = omp_get_wtime()
-    !$ if(l_write_timer) print *,'connect_ocn',time2-time1
-  endif
+  !$ time1 = omp_get_wtime()
+  call ocn_mask(geo%hires%mask,geo%hires%z_bed,real(geo%grid%G%x,wp),real(geo%grid%G%y,wp),lon_ocn_origin,lat_ocn_origin, &
+    geo%mask_ocn) 
+  !$ time2 = omp_get_wtime()
+  !$ if(l_write_timer) print *,'ocn_mask',time2-time1
 
   !-------------------------------------------------------------------
   ! fill topography depressions 
@@ -855,17 +916,28 @@ contains
   allocate(geo%f_drain_veg(0:geo%n_lakes,ni,nj))
   allocate(geo%f_drain_ice(0:geo%n_lakes,ni,nj))
 
+  ! runoff destinations per cell: all of them (up to n_runoff_dst) with l_runoff_frac, else the most frequent one
+  nd = 1
+  if (l_runoff_frac) nd = max(1,n_runoff_dst)
+  if (allocated(geo%i_runoff_dst)) deallocate(geo%i_runoff_dst, geo%j_runoff_dst, geo%f_runoff_dst, &
+    geo%i_runoff_veg_dst, geo%j_runoff_veg_dst, geo%f_runoff_veg_dst, geo%i_runoff_ice_dst, geo%j_runoff_ice_dst, geo%f_runoff_ice_dst)
+  allocate(geo%i_runoff_dst(nd,ni,nj), geo%j_runoff_dst(nd,ni,nj), geo%f_runoff_dst(nd,ni,nj))
+  allocate(geo%i_runoff_veg_dst(nd,ni,nj), geo%j_runoff_veg_dst(nd,ni,nj), geo%f_runoff_veg_dst(nd,ni,nj))
+  allocate(geo%i_runoff_ice_dst(nd,ni,nj), geo%j_runoff_ice_dst(nd,ni,nj), geo%f_runoff_ice_dst(nd,ni,nj))
+
   !-------------------------------------------------------------------
   ! derive fractions, topography and runoff on coarse resolution
   !-------------------------------------------------------------------
   !$ time1 = omp_get_wtime()
-  call hires_to_lowres(geo%n_lakes, geo%hires%mask, geo%hires%mask_lake, geo%hires%z_topo, geo%hires%z_topo_fil, &  ! in
+  call hires_to_lowres(geo%n_lakes, geo%mask_ocn, geo%hires%mask, geo%hires%mask_lake, geo%hires%z_topo, geo%hires%z_topo_fil, &  ! in
     geo%hires%z_bed, geo%hires%z_sur, geo%hires%z_bed_std, & ! in
     geo%hires%map_runoff, geo%hires%i_runoff_coarse, geo%hires%j_runoff_coarse, &   ! in
-    geo%f_ocn, geo%f_ocn2, geo%f_lnd, geo%f_ice, geo%f_ice_grd, geo%f_ice_flt, geo%f_lake, geo%f_lake_n, &
-    geo%z_sur, geo%z_ocn, geo%z_ocn_min, geo%z_ocn_max, geo%z_ocn_max_q, geo%z_ice, geo%z_lake, geo%z_veg, geo%z_veg_min, geo%z_veg_max, geo%z_bed, & ! out
+    geo%f_ocn, geo%f_lnd, geo%f_ice, geo%f_ice_grd, geo%f_lake, geo%f_lake_n, &
+    geo%z_sur, geo%z_ocn, geo%z_ocn_min, geo%z_ocn_max, geo%z_ocn_max_q, geo%z_ocn_min_q, geo%z_ice, geo%z_lake, geo%z_veg, geo%z_veg_min, geo%z_veg_max, geo%z_bed, & ! out
     geo%z_sur_std, geo%z_sur_smooth_std, geo%z_veg_std, &    ! out
-    geo%f_drain_veg, geo%f_drain_ice, geo%i_runoff, geo%j_runoff, geo%i_runoff_veg, geo%j_runoff_veg, geo%i_runoff_ice, geo%j_runoff_ice)   ! out
+    geo%f_drain_veg, geo%f_drain_ice, geo%i_runoff, geo%j_runoff, geo%i_runoff_veg, geo%j_runoff_veg, geo%i_runoff_ice, geo%j_runoff_ice, &   ! out
+    geo%i_runoff_dst, geo%j_runoff_dst, geo%f_runoff_dst, geo%i_runoff_veg_dst, geo%j_runoff_veg_dst, geo%f_runoff_veg_dst, &   ! out
+    geo%i_runoff_ice_dst, geo%j_runoff_ice_dst, geo%f_runoff_ice_dst)   ! out
   !$ time2 = omp_get_wtime()
   !$ if(l_write_timer) print *,'hires_to_lowres',time2-time1
 
@@ -881,6 +953,12 @@ contains
   ! runoff from ice sheets
   call fix_runoff(geo%f_ocn, &
     geo%i_runoff_ice, geo%j_runoff_ice)
+  ! same for every destination of the fractional routing (the first one is identical to the above)
+  do n=1,size(geo%i_runoff_dst,1)
+    call fix_runoff(geo%f_ocn, geo%i_runoff_dst(n,:,:), geo%j_runoff_dst(n,:,:))
+    call fix_runoff(geo%f_ocn, geo%i_runoff_veg_dst(n,:,:), geo%j_runoff_veg_dst(n,:,:))
+    call fix_runoff(geo%f_ocn, geo%i_runoff_ice_dst(n,:,:), geo%j_runoff_ice_dst(n,:,:))
+  enddo
 
   ! make sure lake runoff reaches ocean
   do n=1,geo%n_lakes
@@ -903,8 +981,20 @@ contains
   ! find coastal cells 
   !-------------------------------------------------------------------
   !$ time1 = omp_get_wtime()
-  call coast_cells(geo%f_lnd, geo%i_runoff, geo%j_runoff, &      ! in
-    geo%mask_coast, geo%mask_coast2, geo%i_coast_nbr, geo%j_coast_nbr, geo%coast_nbr)   ! out
+  if (l_runoff_frac) then
+    ! every destination of the fractional routing must be a coastal cell, so that it gets a spreading map
+    nd = size(geo%i_runoff_dst,1)
+    allocate(idst(3*nd,ni,nj), jdst(3*nd,ni,nj))
+    idst(1:nd,:,:) = geo%i_runoff_dst ; idst(nd+1:2*nd,:,:) = geo%i_runoff_veg_dst ; idst(2*nd+1:3*nd,:,:) = geo%i_runoff_ice_dst
+    jdst(1:nd,:,:) = geo%j_runoff_dst ; jdst(nd+1:2*nd,:,:) = geo%j_runoff_veg_dst ; jdst(2*nd+1:3*nd,:,:) = geo%j_runoff_ice_dst
+    call coast_cells(geo%f_lnd, geo%i_runoff, geo%j_runoff, &      ! in
+      geo%mask_coast, geo%mask_coast2, geo%i_coast_nbr, geo%j_coast_nbr, geo%coast_nbr, &   ! out
+      i_runoff_dst=idst, j_runoff_dst=jdst)   ! in
+    deallocate(idst, jdst)
+  else
+    call coast_cells(geo%f_lnd, geo%i_runoff, geo%j_runoff, &      ! in
+      geo%mask_coast, geo%mask_coast2, geo%i_coast_nbr, geo%j_coast_nbr, geo%coast_nbr)   ! out
+  endif
   !$ time2 = omp_get_wtime()
   !$ if(l_write_timer) print *,'coast_cells',time2-time1
 
@@ -956,18 +1046,13 @@ contains
   !-------------------------------------------------------------------
   if (flag_bgc) then
     call hypso_topo(geo%hires%z_bed, geo%hypso_f_depth, geo%hypso_f_fine)
-    n_hypso_topo_call = n_hypso_topo_call + 1
-    if (mod(n_hypso_topo_call,n_topo_update)==0) then
-      call hypso_topo_factor(geo%hires%z_bed, geo%hypso_f_topo)
-    endif
+    call hypso_topo_factor(geo%hires%z_bed, geo%hypso_f_topo)
   endif
-
-  if (firstcall) firstcall = .false.
 
 
   return
 
-  end subroutine geo_update
+  end subroutine geo_derive
 
 
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -982,12 +1067,12 @@ contains
 
 
     if (flag_geo .and. i_geo==2) then
-      ! end VILMA
-      call vilma_end
+      ! end VILMA1
+      call vilma1_end
     endif
     if (flag_geo .and. i_geo==3) then
-      ! end FastEarth3D
-      call fastearth_end
+      ! end VILMA2
+      call vilma2_end
     endif
 
     call geo_dealloc(geo)
@@ -1025,6 +1110,7 @@ contains
     deallocate(geo%hires%h_ice_eq)
     deallocate(geo%hires%rsl)
     deallocate(geo%hires%mask)
+    deallocate(geo%hires%mask_prev)
     deallocate(geo%hires%q_geo)
     deallocate(geo%hires%q_geo_ice)
     deallocate(geo%hires%h_sed)
@@ -1044,12 +1130,11 @@ contains
     deallocate(geo%f_ocn0)
     deallocate(geo%f_lnd0)
     deallocate(geo%f_ocn)
-    deallocate(geo%f_ocn2)
+    deallocate(geo%mask_ocn)
     deallocate(geo%f_lnd)
     deallocate(geo%f_lake)
     deallocate(geo%f_ice)
     deallocate(geo%f_ice_grd)
-    deallocate(geo%f_ice_flt)
     deallocate(geo%z_sur)
     deallocate(geo%z_sur_std)
     deallocate(geo%z_sur_smooth_std)
@@ -1057,6 +1142,7 @@ contains
     deallocate(geo%z_ocn_min)
     deallocate(geo%z_ocn_max)
     deallocate(geo%z_ocn_max_q)
+    deallocate(geo%z_ocn_min_q)
     deallocate(geo%z_veg)
     deallocate(geo%z_veg_min)
     deallocate(geo%z_veg_max)
@@ -1075,6 +1161,8 @@ contains
     deallocate(geo%j_runoff_veg)
     deallocate(geo%i_runoff_ice)
     deallocate(geo%j_runoff_ice)
+    if (allocated(geo%i_runoff_dst)) deallocate(geo%i_runoff_dst, geo%j_runoff_dst, geo%f_runoff_dst, &
+      geo%i_runoff_veg_dst, geo%j_runoff_veg_dst, geo%f_runoff_veg_dst, geo%i_runoff_ice_dst, geo%j_runoff_ice_dst, geo%f_runoff_ice_dst)
     deallocate(geo%drain_basins_ocn)
     deallocate(geo%idivide_pac_atl)
     deallocate(geo%idivide_atl_indpac)
@@ -1119,12 +1207,13 @@ contains
     call nc_write(fnm,"h_ice_eq ", geo%hires%h_ice_eq , dims=["lon","lat"],long_name="h_ice_eq ",units="m")
     call nc_write(fnm,"rsl   ", geo%hires%rsl   , dims=["lon","lat"],long_name="rsl   ",units="m")
     call nc_write(fnm,"mask  ", geo%hires%mask  , dims=["lon","lat"],long_name="mask  ",units="1")
+    call nc_write(fnm,"mask_prev", geo%hires%mask_prev, dims=["lon","lat"],long_name="mask at entry to the last geo update",units="1")
 
     if (flag_geo .and. i_geo.eq.2) then
-      call vilma_write_restart(dir)
+      call vilma1_write_restart(dir)
     endif
     if (flag_geo .and. i_geo.eq.3) then
-      call fastearth_write_restart(dir)
+      call vilma2_write_restart(dir)
     endif
 
    return
@@ -1155,6 +1244,7 @@ contains
     call nc_read(fnm,"h_ice_eq ", geo%hires%h_ice_eq )
     call nc_read(fnm,"rsl      ", geo%hires%rsl      )
     call nc_read(fnm,"mask     ", geo%hires%mask     )
+    call nc_read(fnm,"mask_prev", geo%hires%mask_prev)
 
     print *,'read restart file ',fnm
 

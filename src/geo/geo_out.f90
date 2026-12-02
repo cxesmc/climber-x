@@ -82,7 +82,7 @@ contains
     fnm = trim(out_dir)//"/geo.nc"
 
     call nc_create(fnm)
-    call nc_open(fnm,ncid)
+    call nc_open(fnm,ncid,writable=.TRUE.)
     call nc_write_dim(fnm,dim_time, x=empty_time, axis="t", units="years BP", &
     unlimited=.TRUE.,ncid=ncid)
     call nc_write_dim(fnm, "nbr",x=[(i,i=1,n_coast_cells)], axis="e", ncid=ncid)
@@ -93,7 +93,7 @@ contains
     if (l_output_hires) then
       fnm = trim(out_dir)//"/geo_hires.nc"
       call nc_create(fnm)
-      call nc_open(fnm,ncid)
+      call nc_open(fnm,ncid,writable=.TRUE.)
       call nc_write_dim(fnm, dim_time, x=empty_time, axis="t", units="years BP", &
       unlimited=.TRUE., ncid=ncid)
       call nc_write_dim(fnm, dim_lat, x=geo%hires%grid%G%y, axis="y", units="degrees_north", ncid=ncid)
@@ -159,7 +159,7 @@ contains
       if (time_out_ts_geo) then
         n1out = year_geo-y+1    
         fnm = trim(out_dir)//"/geo_ts.nc"
-        call nc_open(fnm,ncid)
+        call nc_open(fnm,ncid,writable=.TRUE.)
 
         call nc_write(fnm,"time", dble([(i,i=(year_now-(y-1)*n_year_geo),(year_now),n_year_geo)]), &
         dim1=dim_time,start=[n1out],count=[y],ncid=ncid)    
@@ -188,18 +188,16 @@ contains
       nout = nout +1 
 
       fnm = trim(out_dir)//"/geo.nc"
-      call nc_open(fnm,ncid)
+      call nc_open(fnm,ncid,writable=.TRUE.)
       if (firstcall) then
         call nc_write(fnm,dim_time,dble(year_ini), dim1=dim_time, start=[nout], count=[1],ncid=ncid)
       else
         call nc_write(fnm,dim_time,dble(year_now), dim1=dim_time, start=[nout], count=[1],ncid=ncid)
       endif
-      call nc_write(fnm,"f_ocn", geo%f_ocn,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="ocean fraction, including floating ice",units="/",ncid=ncid)
-      call nc_write(fnm,"f_ocn2", geo%f_ocn2,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="ocean fraction, excluding floating ice",units="/",ncid=ncid)
+      call nc_write(fnm,"f_ocn", geo%f_ocn,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="ocean fraction",units="/",ncid=ncid)
       call nc_write(fnm,"f_lnd", geo%f_lnd,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="land fraction",units="/",ncid=ncid)
       call nc_write(fnm,"f_ice", geo%f_ice,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="ice fraction",units="/",ncid=ncid)
       call nc_write(fnm,"f_ice_grd", geo%f_ice_grd,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="grounded ice fraction",units="/",ncid=ncid)
-      call nc_write(fnm,"f_ice_flt", geo%f_ice_flt,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="floating ice fraction",units="/",ncid=ncid)
       call nc_write(fnm,"f_lake", geo%f_lake,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="lake fraction",units="/",ncid=ncid)
       call nc_write(fnm,"z_bed", geo%z_bed,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="mean bedrock elevation",units="m",ncid=ncid)
       call nc_write(fnm,"z_sur", geo%z_sur,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="grid cell mean surface elevation",units="m",ncid=ncid)
@@ -207,6 +205,7 @@ contains
       call nc_write(fnm,"z_ocn_min", geo%z_ocn_min,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="min elevation of ocean",units="m",ncid=ncid)
       call nc_write(fnm,"z_ocn_max", geo%z_ocn_max,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="max elevation of ocean",units="m",ncid=ncid)
       call nc_write(fnm,"z_ocn_max_q", geo%z_ocn_max_q,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="quantile elevation of ocean",units="m",ncid=ncid)
+      call nc_write(fnm,"z_ocn_min_q", geo%z_ocn_min_q,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="deep-side quantile elevation of ocean part (z_ocn_min_quant)",units="m",ncid=ncid)
       call nc_write(fnm,"z_ice", geo%z_ice,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="mean ice elevation",units="m",ncid=ncid)
       call nc_write(fnm,"z_lake", geo%z_lake,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="mean lake elevation",units="m",ncid=ncid)
       call nc_write(fnm,"z_veg", geo%z_veg,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="mean elevation of ice-free land",units="m",ncid=ncid)
@@ -221,6 +220,7 @@ contains
       call nc_write(fnm,"j_runoff_veg", geo%j_runoff_veg,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="j index of runoff destination from ice-free land",units="/",ncid=ncid)
       call nc_write(fnm,"i_runoff_ice", geo%i_runoff_ice,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="i index of runoff destination from ice-sheet",units="/",ncid=ncid)
       call nc_write(fnm,"j_runoff_ice", geo%j_runoff_ice,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="j index of runoff destination from ice-sheet",units="/",ncid=ncid)
+      call nc_write(fnm,"f_runoff_veg_main", geo%f_runoff_veg_dst(1,:,:),dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="fraction of the ice-free land runoff sent to the main destination (i_runoff_veg,j_runoff_veg), <1 only if l_runoff_frac",units="/",ncid=ncid)
       call nc_write(fnm,"f_drain_veg", geo%f_drain_veg(0,:,:),dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="drainage fraction to ocean from ice-free land",units="/",ncid=ncid)
       call nc_write(fnm,"f_drain_ice", geo%f_drain_ice(0,:,:),dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="drainage fration to ocean from ice sheets",units="/",ncid=ncid)
       call nc_write(fnm,"drain_basin", geo%drain_basins_ocn,dims=[dim_lon,dim_lat,dim_time],start=[1,1,nout],count=[geo%grid%G%nx,geo%grid%G%ny,1],long_name="drainage basins to ocean",units="/",ncid=ncid)
@@ -240,7 +240,7 @@ contains
 
         ! write to file
         fnm = trim(out_dir)//"/geo_hires.nc"
-        call nc_open(fnm,ncid)
+        call nc_open(fnm,ncid,writable=.TRUE.)
         if (firstcall) then
           call nc_write(fnm,dim_time,dble(year_ini), dim1=dim_time, start=[nout], count=[1],ncid=ncid)
         else

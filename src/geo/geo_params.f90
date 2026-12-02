@@ -37,7 +37,7 @@ module geo_params
   logical :: l_visc_3d
   character (len=256) :: visc_1d_file
   character (len=256) :: visc_3d_file
-  character (len=256) :: vilma_grid_file
+  character (len=256) :: vilma1_grid_file
   real(wp) :: f_visc_sd
   real(wp) :: sigma_log10_visc
   real(wp) :: visc_log10_min
@@ -57,11 +57,9 @@ module geo_params
   character (len=256) :: z_bed_rel_file
 
   real(wp) :: f_crit
-  real(wp) :: f_crit_eq
-  logical :: l_ocn_below_shelf
-  logical :: l_connect_ocn
   logical :: l_close_panama
   logical :: l_close_bering
+  logical :: l_close_iberia
   logical :: l_close_hudson
   logical :: l_close_baltic
   logical :: l_close_custom
@@ -69,6 +67,11 @@ module geo_params
   integer :: i_close_custom(n_close_custom_max)
   integer :: j_close_custom(n_close_custom_max)
   integer :: n_close_custom
+  logical :: l_ocn_topo         !! topology-preserving coarse ocean mask (see ocn_topology.f90)?
+  real(wp) :: z_sill_ocn_topo    !! m, high resolution ocean pixels connect across a coarse face only if deeper than this
+  real(wp) :: f_sub_ocn_topo     !! minimum fraction of a coarse cell for an ocean body within it to be checked
+  integer :: k_ocn_topo          !! locality radius of the connectivity check (hops)
+  integer :: n_excess_ocn_topo   !! tolerated excess hops between the coarse and the high resolution connectivity
   integer :: i_fix_cell_grl
 
   real(wp) :: h_ice_min
@@ -76,6 +79,8 @@ module geo_params
   integer :: i_z_min_max
   real(wp) :: sigma_filter
   real(wp) :: z_ocn_max_quant
+  real(wp) :: z_ocn_min_quant   !! elevation quantile (%) of the ocean points of a cell defining z_ocn_min_q (the deep-side depth)
+  integer :: i_z_ocn            !! bathymetry passed to the ocean model: 1 = z_bed (whole-cell mean), 2 = z_ocn (ocean-points mean), 3 = z_ocn_min_q (deep-side quantile of the ocean points)
 
   integer :: i_lakes
   real(wp) :: lake_area_crit 
@@ -85,6 +90,8 @@ module geo_params
   real(wp) :: lat_ocn_origin
 
   integer :: n_coast_cells
+  logical :: l_runoff_frac       !! split the runoff of a coarse cell among all its high resolution destinations (T) or send it all to the most frequent one (F)?
+  integer :: n_runoff_dst        !! maximum number of runoff destination cells per coarse cell, used only if l_runoff_frac=T
 
   real(wp) :: gia_time_lag
 
@@ -131,17 +138,15 @@ subroutine geo_par_load(filename)
     call nml_read(filename,"geo_par","l_visc_3d",l_visc_3d)
     call nml_read(filename,"geo_par","visc_1d_file",visc_1d_file)
     call nml_read(filename,"geo_par","visc_3d_file",visc_3d_file)
-    call nml_read(filename,"geo_par","vilma_grid_file",vilma_grid_file)
+    call nml_read(filename,"geo_par","vilma1_grid_file",vilma1_grid_file)
     call nml_read(filename,"geo_par","f_visc_sd",f_visc_sd)
     call nml_read(filename,"geo_par","sigma_log10_visc",sigma_log10_visc)
     call nml_read(filename,"geo_par","visc_log10_min",visc_log10_min)
     call nml_read(filename,"geo_par","visc_log10_max",visc_log10_max)
     call nml_read(filename,"geo_par","f_crit",f_crit)
-    call nml_read(filename,"geo_par","f_crit_eq",f_crit_eq)
-    call nml_read(filename,"geo_par","l_ocn_below_shelf",l_ocn_below_shelf)
-    call nml_read(filename,"geo_par","l_connect_ocn",l_connect_ocn)
     call nml_read(filename,"geo_par","l_close_panama",l_close_panama)
     call nml_read(filename,"geo_par","l_close_bering",l_close_bering)
+    call nml_read(filename,"geo_par","l_close_iberia",l_close_iberia)
     call nml_read(filename,"geo_par","l_close_hudson",l_close_hudson)
     call nml_read(filename,"geo_par","l_close_baltic",l_close_baltic)
     call nml_read(filename,"geo_par","l_close_custom",l_close_custom)
@@ -149,11 +154,18 @@ subroutine geo_par_load(filename)
     j_close_custom(:) = 0
     call nml_read(filename,"geo_par","i_close_custom",i_close_custom)
     call nml_read(filename,"geo_par","j_close_custom",j_close_custom)
+    call nml_read(filename,"geo_par","l_ocn_topo",l_ocn_topo)
+    call nml_read(filename,"geo_par","z_sill_ocn_topo",z_sill_ocn_topo)
+    call nml_read(filename,"geo_par","f_sub_ocn_topo",f_sub_ocn_topo)
+    call nml_read(filename,"geo_par","k_ocn_topo",k_ocn_topo)
+    call nml_read(filename,"geo_par","n_excess_ocn_topo",n_excess_ocn_topo)
     call nml_read(filename,"geo_par","i_fix_cell_grl",i_fix_cell_grl)
     call nml_read(filename,"geo_par","h_ice_min",h_ice_min)
     call nml_read(filename,"geo_par","i_z_min_max",i_z_min_max)
     call nml_read(filename,"geo_par","sigma_filter",sigma_filter)
     call nml_read(filename,"geo_par","z_ocn_max_quant",z_ocn_max_quant)
+    call nml_read(filename,"geo_par","z_ocn_min_quant",z_ocn_min_quant)
+    call nml_read(filename,"geo_par","i_z_ocn",i_z_ocn)
     call nml_read(filename,"geo_par","i_equilibrium",i_equilibrium)
     call nml_read(filename,"geo_par","l_z_bed_ini_eq",l_z_bed_ini_eq)
     call nml_read(filename,"geo_par","dz_bed_ini",dz_bed_ini)
@@ -170,6 +182,8 @@ subroutine geo_par_load(filename)
     call nml_read(filename,"geo_par","lon_ocn_origin",lon_ocn_origin)
     call nml_read(filename,"geo_par","lat_ocn_origin",lat_ocn_origin)
     call nml_read(filename,"geo_par","n_coast_cells",n_coast_cells)
+    call nml_read(filename,"geo_par","l_runoff_frac",l_runoff_frac)
+    call nml_read(filename,"geo_par","n_runoff_dst",n_runoff_dst)
     call nml_read(filename,"geo_par","gia_time_lag",gia_time_lag)
     call nml_read(filename,"geo_par","i_q_geo",i_q_geo)
     call nml_read(filename,"geo_par","q_geo_const",q_geo_const)
