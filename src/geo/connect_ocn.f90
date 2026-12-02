@@ -28,7 +28,8 @@ module connect_ocn_mod
   use precision, only : wp
   use constants, only : pi
   use geo_params, only : f_crit, f_crit_eq
-  use geo_params, only : l_close_panama, l_close_bering 
+  use geo_params, only : l_close_panama, l_close_bering
+  use geo_params, only : l_close_custom, n_close_custom, i_close_custom, j_close_custom 
   use geo_params, only : l_ocn_below_shelf
   use geo_grid, only : ni, nj, n_topo_sur, i_topo_sur, j_topo_sur, i0_topo, i1_topo, j0_topo, j1_topo
   use fill_ocean_mod, only : fill_ocean_lowres
@@ -53,7 +54,7 @@ contains
 
   real(wp), intent(out) :: f_ocn(:,:)
 
-  integer :: i, j, nocn
+  integer :: i, j, nocn, nc
   real(wp) :: fcrit
 
   integer, dimension(:), allocatable :: mask_cell
@@ -62,7 +63,7 @@ contains
 
   allocate( mask_cell(n_topo_sur) )
 
-  !$omp parallel do private(i,j,fcrit,nocn,mask_cell)
+  !$omp parallel do private(i,j,nc,fcrit,nocn,mask_cell)
   do j=1,nj
     do i=1,ni
 
@@ -100,6 +101,13 @@ contains
       if (l_close_bering) then
         ! close Bering, ocean fraction=0
         f_ocn(1:4,32) = 0._wp
+      endif
+      ! option to close user-specified grid cells
+      if (l_close_custom) then
+        ! close custom grid cells, ocean fraction=0
+        do nc=1,n_close_custom
+          f_ocn(i_close_custom(nc),j_close_custom(nc)) = 0._wp
+        enddo
       endif
 
     enddo

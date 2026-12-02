@@ -43,7 +43,12 @@ module ocn_params
      integer :: ocn_dt_ramp_nsub0   !! initial number of sub-steps N0 (power of two), effective initial step = dt/N0 []
      integer :: ocn_dt_ramp_years   !! number of years over which N halves from N0 down to 1 [years]
      integer :: n_sub               !! current number of sub-steps per ocean call []
-
+     logical :: l_adaptive_substep  !! enable automatic sub-timestep if ocean is close to CFL violation
+     real(wp) :: crit_CFL_upper     !! threshold of max. CFL number over which n_sub is increased
+     real(wp) :: crit_CFL_lower     !! threshold of max. CFL number below which n_sub is decreased
+     integer :: n_sub_max           !! maximum number of ocean sub-steps
+     real(wp) :: cfl_number_max     !! maximum CFL number observed in ocean velocity field at current time step
+     
      integer :: n_tracers_tot    !! total number of tracers (ocn+bgc) []
      integer :: n_tracers_ocn    !! number of ocean model tracers []
      integer :: n_tracers_bgc    !! number of bgc tracers []
@@ -69,6 +74,7 @@ module ocn_params
      logical :: l_isl_aus
      logical :: l_isl_grl
      logical :: l_isl_ame
+     logical :: l_isl_pole   !! pole treatment for barotropic flow (see ocn_par.nml)
      logical :: l_bering_flow
      real(wp) :: c_bering
      integer :: n_isl
@@ -216,6 +222,9 @@ contains
      ! default to a single sub-step (overridden each year in ocn_update when l_ocn_dt_ramp)
      n_sub = 1
 
+     ! set initial observed maximum CFL number to 0
+     cfl_number_max = 0
+     
     ! read model settings and parameters from namelist
     call ocn_par_load(trim(out_dir)//"/ocn_par.nml")
 
@@ -240,6 +249,10 @@ subroutine ocn_par_load(filename)
     call nml_read(filename,"ocn_par","l_ocn_dt_ramp",l_ocn_dt_ramp)
     call nml_read(filename,"ocn_par","ocn_dt_ramp_nsub0",ocn_dt_ramp_nsub0)
     call nml_read(filename,"ocn_par","ocn_dt_ramp_years",ocn_dt_ramp_years)
+    call nml_read(filename,"ocn_par","l_adaptive_substep",l_adaptive_substep)
+    call nml_read(filename,"ocn_par","n_sub_max",n_sub_max)
+    call nml_read(filename,"ocn_par","crit_CFL_upper",crit_CFL_upper)
+    call nml_read(filename,"ocn_par","crit_CFL_lower",crit_CFL_lower)
     call nml_read(filename,"ocn_par","i_init",i_init)
     call nml_read(filename,"ocn_par","nlayers",nlayers)
     allocate(zw_in(nlayers+1))
@@ -254,6 +267,7 @@ subroutine ocn_par_load(filename)
     call nml_read(filename,"ocn_par","l_isl_aus",l_isl_aus)
     call nml_read(filename,"ocn_par","l_isl_grl",l_isl_grl)
     call nml_read(filename,"ocn_par","l_isl_ame",l_isl_ame)
+    call nml_read(filename,"ocn_par","l_isl_pole",l_isl_pole)
     call nml_read(filename,"ocn_par","l_bering_flow",l_bering_flow)
     call nml_read(filename,"ocn_par","c_bering",c_bering)
     call nml_read(filename,"ocn_par","n_isl",n_isl)

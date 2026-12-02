@@ -22,6 +22,14 @@
  ocn_dt_ramp_years = 100      ! number of years over which n_sub halves from N0 down to 1
 
  !-------------------------------------------------------------------------------------------
+ ! adaptive time sub-step based on maximum CFL number
+ !-------------------------------------------------------------------------------------------
+ l_adaptive_substep = F       ! use internal ocean sub-steps if ocean velocities approach CFL criterion
+ n_sub_max = 8                ! maximum number of sub-steps allowed (power of two)
+ crit_CFL_upper = 0.95        ! threshold for max. CFL number over which n_sub is increased (max. CFL number > 1 means CFL violation)
+ crit_CFL_lower = 0.45        ! threshold for max. CFL number below which n_sub is decreased (should be less than crit_CFL_upper/2)
+ 
+ !-------------------------------------------------------------------------------------------
  ! ocean grid settings
  !-------------------------------------------------------------------------------------------
  nlayers = 23                 ! number of ocean layers
@@ -41,6 +49,10 @@
  l_isl_aus = T                ! is Australia considered an island for barotropic flow? Only for i_isl==1
  l_isl_grl = F                ! is Greenland considered an island for barotropic flow? Only for i_isl==1
  l_isl_ame = F                ! is America considered an island for barotropic flow? Only for i_isl==1
+ l_isl_pole = F               ! pole treatment for barotropic flow:
+                              ! T = pole gets psi of the largest landmass within the 2 rows next to the pole;
+                              !     if there is no land there, the pole is treated as a separate island
+                              ! F = legacy (pole gets the highest landmass label in the 2 rows, psi=0 if no land)
  l_bering_flow = F            ! enable parameterisation for Bering Strait throughflow, following Goosse 1997 ?
  c_bering = 0.2               ! factor to scale the Bering Strait throughflow, used only if l_bering_flow==T
  n_isl = 3                    ! number of islands for barotropic flow, only for i_isl==2

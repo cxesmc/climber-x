@@ -103,7 +103,14 @@
   i_alb_ice_margin = 1        ! ice sheet margin albedo parameterisation, used only if i_alb_ice==1:
                               ! 0 = use constant ice albedo alb_ice_margin_const
                               ! 1 = average of ice albedo of neighboring ice points
-  alb_soil = 0.2              ! albedo of bare soil, used only  if i_alb_bg==2
+  ! bare soil albedo; settings should be kept consistent with the corresponding ones in lnd_par.nml
+  alb_bare_file = "input/lnd_par.nc"  ! file with spatially resolved bare soil albedos (a_vis, a_nir) on coupler grid
+  l_uniform_bare_alb = F      ! use uniform bare soil albedos alb_bare_vis_u, alb_bare_nir_u? (lnd: uniform_soil_par_alb)
+  l_uniform_bare_alb_polar = T ! set bare soil albedos polewards of 50° to alb_bare_vis_polar, alb_bare_nir_polar? (lnd: uniform_soil_par_alb_polar)
+  alb_bare_vis_u = 0.15       ! [], uniform bare soil albedo in visible spectrum, only used if l_uniform_bare_alb==T
+  alb_bare_nir_u = 0.3        ! [], uniform bare soil albedo in near-infrared, only used if l_uniform_bare_alb==T
+  alb_bare_vis_polar = 0.2    ! [], bare soil albedo in visible spectrum polewards of 50°, only used if l_uniform_bare_alb_polar==T
+  alb_bare_nir_polar = 0.2    ! [], bare soil albedo in near-infrared polewards of 50°, only used if l_uniform_bare_alb_polar==T
   alb_ice_const = 0.4         ! constant albedo of ice, used only for i_alb_ice==0
   alb_ice_margin_const = 0.7  ! constant albedo of ice at margin points, used only for i_alb_ice_margin==0
   alb_firn = 0.7              ! albedo of firn, used only for i_alb_ice==1

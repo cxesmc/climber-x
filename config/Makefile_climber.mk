@@ -859,7 +859,7 @@ $(objdir)/topo_fill.o : $(dir_geo)topo_fill.f90
 $(objdir)/connect_ocn.o : $(dir_geo)connect_ocn.f90 
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
-$(objdir)/geo_params.o : $(dir_geo)geo_params.f90 $(objdir)/control.o 
+$(objdir)/geo_params.o : $(dir_geo)geo_params.f90 $(objdir)/control.o $(objdir)/climber_grid.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
 $(objdir)/geo_grid.o : $(dir_geo)geo_grid.f90

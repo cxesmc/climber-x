@@ -29,7 +29,7 @@ module photosynthesis_mod
   use timer, only : sec_day, day_year, time_soy_lnd, time_eoy_lnd
   use constants, only : e_sat_w, q_to_e, T0
   use lnd_grid, only : nsurf, npft, nveg, nl, flag_tree, flag_veg, soil_at_depth
-  use lnd_params, only : i_ci, i_beta, i_vcmax, i_disc, veg_par, pft_par, sw_par_frac
+  use lnd_params, only : i_ci, i_beta, i_vcmax, i_disc, i_photodrought, veg_par, pft_par, sw_par_frac, O2
 
   real(wp), parameter :: alpha_c3 = 0.08_wp
   real(wp), parameter :: alpha_c4 = 0.053_wp
@@ -37,8 +37,6 @@ module photosynthesis_mod
   real(wp), parameter :: a_c4 = 0.02_wp       ! leaf respiration as fraction of vmax for C4 plants 
   real(wp), parameter :: ne_c3 = 8.e-4_wp     ! molCO2 m−2 s−1 kg C (kg N)−1
   real(wp), parameter :: ne_c4 = 4.e-4_wp     ! molCO2 m−2 s−1 kg C (kg N)−1
-
-  real(wp), parameter :: O2 = 20.9_wp      ! O2 concentration in air (%)
 
   real(wp), parameter :: z_ftemp_soil = 0.2_wp  ! m, reference soil depth for the temperature factor of autotrophic respiration
 
@@ -60,6 +58,8 @@ module photosynthesis_mod
   real(wp), parameter :: cn_sapwood = 330._wp
   real(wp), parameter :: cn_root = 29._wp
 
+  real(wp), parameter :: psi_s_max = -0.5e6 ! Pa (White 2020 Paleo-BGC)
+  real(wp), parameter :: psi_s_min = -2.5e6 ! Pa (White 2020 Paleo-BGC)
 contains
 
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -69,7 +69,7 @@ contains
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine photosynthesis(co2,c13_c12_atm,c14_c_atm, &
                            frac_surf,t2m,t2m_min_mon,gdd5,t_soil,q2m,pressure,swnet,albedo,daylength, &
-                           theta_w,theta_field,theta_wilt,wilt,root_frac, &
+                           theta_w,theta_field,theta_wilt,psi,wilt,root_frac, &
                            lai,phen,leaf_c,stem_c,root_c, &
                            discrimination,ci,g_can,gpp,npp,npp13,npp14,npp_cum,npp13_cum,npp14_cum,npp_ann,npp13_ann,npp14_ann, &
                            aresp)
@@ -79,7 +79,7 @@ contains
     real(wp), intent(in) :: co2, c13_c12_atm, c14_c_atm
     real(wp), dimension(:), intent(in) :: frac_surf, pressure, t2m, q2m, swnet, albedo
     real(wp), intent(in) :: t2m_min_mon, gdd5, daylength
-    real(wp), dimension(:), intent(in) :: theta_w, theta_field, theta_wilt, t_soil
+    real(wp), dimension(:), intent(in) :: theta_w, theta_field, theta_wilt, psi, t_soil
     real(wp), dimension(:), intent(in) :: lai, phen
     real(wp), dimension(:), intent(in) :: leaf_c
     real(wp), dimension(:), intent(in) :: stem_c
@@ -97,7 +97,8 @@ contains
     real(wp) :: pO2, tau, kc, ko, gamma_star, eta_star, fac, fexp
     real(wp) :: beta_theta, dtheta, zeta, xi 
     real(wp) :: c_1, c_2, sigma, ca, pa, pi, b, s
-    real(wp) :: vm, vm25, je, jc, tstress, beta
+    real(wp) :: vm, vm25, je, jc, tstress, beta, theta_w_ave, psi_soil, k_leaf, kl_psi_slope, kl_psi_intercept
+    real(wp) :: psi_open, psi_close, beta_at_psi_open, beta_at_psi_close
     real(wp) :: agd, rd, rm, and, adt, conv_fac
     real(wp) :: low, high
     real(wp) :: ftemp_air, ftemp_soil, t_soil_resp, resp10, wT
@@ -106,7 +107,6 @@ contains
     real(wp) :: Ratm14
     real(wp) :: alpha13_gpp, alpha14_gpp
     real(wp), parameter :: eps = 1.e-30_wp
-
 
     ! compute mean climate over vegetated grid cell part
     f_veg = sum(frac_surf,mask=flag_veg.eq.1)
@@ -222,7 +222,7 @@ contains
             else if (i_vcmax.eq.2) then
               ! CLM 4.5, eq. 8.17
               ! Vc,max at 25°C, molCO2/m2/s
-              vm25 = 1._wp/(25._wp*pft_par%sla(n)*1.e-3_wp)*pft_par%flnr(n)*7.16_wp*60._wp *1.e-6_wp
+              vm25 = 1._wp/(pft_par%cn_ratio(n)*pft_par%sla(n)*1.e-3_wp)*pft_par%flnr(n)*7.16_wp*60._wp *1.e-6_wp
               vm = tstress*vm25*2._wp**(0.1_wp*(tleaf-25._wp))
               ! convert to gC/m2/d
               vm = vm * sec_day*cmass
@@ -286,31 +286,19 @@ contains
 
           jc = c_2*vm/24._wp
 
-          ! limit by soil moisture, beta factor, weighted with root depth
-          beta = 0._wp
-          do k=1,nl
-            if (theta_w(k).ge.theta_field(k)) then
-              wilt(k,n) = 1._wp
-            else if (theta_w(k).le.theta_wilt(k)) then
-              wilt(k,n) = 0._wp
-            else
-              wilt(k,n) = (theta_w(k) - theta_wilt(k))/(theta_field(k) - theta_wilt(k))
-            endif
-            beta = beta + wilt(k,n) * root_frac(k,n)
-          enddo
 
           ! Calculation of daily gross photosynthesis, Agd, gC/m2/day
           ! Eqn 2, Haxeltine & Prentice 1996
           agd = (je+jc-sqrt((je+jc)*(je+jc)-4.0_wp*thetar*je*jc))/(2.0_wp*thetar)*daylength &  ! leaf level, pot
-            * beta &         ! soil moisture limitation
+            !* beta &         ! soil moisture limitation (is applied below)
             * 1._wp/(1._wp+veg_par%gamma_down*log(co2/280._wp))    ! photosyntheis downregulation following Arora & Scinocca 2016, eq. 11/12
 
           agd = max(0._wp, agd)
 
           ! Daily leaf respiration, Rd, gC/m2/day
           ! Eqn 10, Haxeltine & Prentice 1996    
-          rd = b*vm         &  ! leaf level, pot
-            * beta           ! soil moisture limitation
+          rd = b*vm         !&  ! leaf level, pot
+            !* beta           ! soil moisture limitation (is applied below)
 
           ! Daily net photosynthesis, And, gC/m2/day
           and = agd - rd
@@ -324,11 +312,68 @@ contains
           ! Eqn 19, Haxeltine & Prentice 1996
           adt = and + (1._wp-daylength/24._wp) * rd
 
-          ! daily CANOPY GPP, kgC/m2/day
-          gpp(n) = agd * 1.e-3_wp  ! convert from gC to kgC
+          do k=1,nl
+            if (theta_w(k).ge.theta_field(k)) then
+              wilt(k,n) = 1._wp
+            else if (theta_w(k).le.theta_wilt(k)) then
+              wilt(k,n) = 0._wp
+            else
+              wilt(k,n) = (theta_w(k) - theta_wilt(k))/(theta_field(k) - theta_wilt(k))
+            endif
+          enddo
 
           ! canopy conductance conversion factor, from mol/m2/s to m/s using ideal gas equation
           conv_fac = 8.314_wp * (tleaf+T0) / p  ! m3/mol
+          
+          ! limit by soil moisture, beta factor, weighted with root depth
+          if (i_photodrought.eq.0) then
+            ! original PALADYN formulation 
+            beta = 0._wp
+            do k=1,nl
+              beta = beta + wilt(k,n) * root_frac(k,n)
+            enddo
+          else if (i_photodrought.eq.1) then
+            ! PFT dependent based on White 2020 Paleo-BGC
+
+            ! set beta to 0 if all soil layers are below the wilting point to ensure water conservation in soil_hydro.f90
+            if (maxval(wilt(:,n)).eq.0._wp) then
+               beta = 0._wp
+            else
+               ! average soil water potential
+               psi_soil = sum(psi*root_frac(:,n))*1.0e4 !convert from m water depth to Pa
+               
+               ! leaf mesophyll conductance k_leaf (eq. 7 White 2020)
+               kl_psi_slope = (pft_par%kl_max(n) - pft_par%kl_min(n)) / (psi_s_max - psi_s_min)
+               kl_psi_intercept = pft_par%kl_max(n) - (kl_psi_slope * psi_s_max)
+
+               if (psi_soil.le.psi_s_min) then
+                  k_leaf = pft_par%kl_min(n)
+               else if (psi_soil.ge.psi_s_max) then
+                  k_leaf = pft_par%kl_max(n)
+               else
+                  k_leaf = (kl_psi_slope * psi_soil) + kl_psi_intercept
+               endif
+               
+               psi_open = psi_s_max
+               psi_close = max(psi_s_min, pft_par%psi_c(n)) ! cavitation water potential (Matthaeus 2022 Stems matter)
+
+               if (psi_close.lt.psi_open) then
+                  beta = max(0._wp,min(1._wp, (psi_close-psi_soil) / (psi_close-psi_open + (1.6_wp*adt/(cmass*3600*daylength*(ca-ci(n))) + pft_par%g_min(n)*1.e-3_wp/conv_fac*fexp)*vpd/(k_leaf*p)  )     ) )
+               else
+                  beta=0._wp
+               end if
+            endif
+          endif
+
+          
+          ! apply soil moisture reduction factor beta
+          adt = adt * beta
+          rd = rd * beta
+          agd = agd * beta
+          
+          ! daily CANOPY GPP, kgC/m2/day
+          gpp(n) = agd * 1.e-3_wp  ! convert from gC to kgC
+
 
           ! average DAYTIME CANOPY conductance for CO2, m/s
           g_can(n) = pft_par%g_min(n) * fexp * beta * 1.e-3_wp & ! minimum canopy conductance, m/s, depends on LAI, limited by soil moisture

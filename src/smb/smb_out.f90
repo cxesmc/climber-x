@@ -141,7 +141,8 @@ contains
     allocate(smb%ann_s%f_ice(smb%grid%G%nx,smb%grid%G%ny)) 
     allocate(smb%ann_s%h_ice(smb%grid%G%nx,smb%grid%G%ny)) 
     allocate(smb%ann_s%alb_ice(smb%grid%G%nx,smb%grid%G%ny)) 
-    allocate(smb%ann_s%alb_bg(smb%grid%G%nx,smb%grid%G%ny)) 
+    allocate(smb%ann_s%alb_bg_vis(smb%grid%G%nx,smb%grid%G%ny)) 
+    allocate(smb%ann_s%alb_bg_nir(smb%grid%G%nx,smb%grid%G%ny)) 
     allocate(smb%ann_s%alb_vis_dir(smb%grid%G%nx,smb%grid%G%ny)) 
     allocate(smb%ann_s%alb_nir_dir(smb%grid%G%nx,smb%grid%G%ny)) 
     allocate(smb%ann_s%alb_vis_dif(smb%grid%G%nx,smb%grid%G%ny)) 
@@ -636,7 +637,8 @@ contains
       smb%ann_s%z_sur_i          = smb%z_sur_i  
       smb%ann_s%f_ele            = smb%f_ele
       smb%ann_s%alb_ice          = smb%alb_ice
-      smb%ann_s%alb_bg           = smb%alb_bg
+      smb%ann_s%alb_bg_vis       = smb%alb_bg_vis
+      smb%ann_s%alb_bg_nir       = smb%alb_bg_nir
 
       smb%ann_s%t_ice            = smb%t_ice    
       smb%ann_s%t_ground_i       = smb%t_ground_i
@@ -958,7 +960,8 @@ if (ndat.eq.13) then
 if (i_smb.eq.1) then
 call nc_write(fnm,"mask_smb", real(vars%mask_smb       ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="mask where semi is applied",grid_mapping="polar_stereographic",units="/",ncid=ncid)
 call nc_write(fnm,"smb_pdd", sngl(vars%ann_smb_pdd        ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="annual surface mass balance using PDD scheme",grid_mapping="polar_stereographic",units="kg/m2/yr",ncid=ncid) 
-call nc_write(fnm,"alb_bg", sngl(vars%alb_bg          ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="backround (ice/bare soil) albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid) 
+call nc_write(fnm,"alb_bg_vis", sngl(vars%alb_bg_vis      ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="visible background (ice/bare soil) albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid) 
+call nc_write(fnm,"alb_bg_nir", sngl(vars%alb_bg_nir      ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="near-infrared background (ice/bare soil) albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid) 
 call nc_write(fnm,"alb_ice", sngl(vars%alb_ice          ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="ice albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid) 
 call nc_write(fnm,"f_ice", sngl(vars%f_ice          ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="sub-grid ice sheet fraction due to orography",grid_mapping="polar_stereographic",units="/",ncid=ncid) 
 call nc_write(fnm,"h_ice", sngl(vars%h_ice          ), dims=[dim_x,dim_y,dim_time],start=[1,1,nout],count=[grid%G%nx,grid%G%ny,1],long_name="ice thickness",grid_mapping="polar_stereographic",units="m",ncid=ncid) 
