@@ -42,6 +42,7 @@ module smb_model
   use smb_params, only : l_Tvar_ann, Tvar_ann_amp, Tvar_ann_period
   use smb_params, only : l_Tvar_day, Tvar_day_amp, Tvar_day_period
   use smb_params, only : l_write_timer
+  use smb_params, only : alb_bare_file, l_uniform_bare_alb, l_uniform_bare_alb_polar
   use smb_def, only : smb_in_class, smb_class
   use ocn_params, only : relax_run
 
@@ -519,7 +520,7 @@ contains
 
       !-------------------------------------
       ! call SEMI 
-      call semi(i ,j ,smb%f_ice(i,j), smb%alb_ice(i,j), & ! in
+      call semi(i ,j ,smb%f_ice(i,j), smb%alb_ice(i,j), smb%alb_bare_vis(i,j), smb%alb_bare_nir(i,j), & ! in
         smb%z_sur_eff(i,j), smb%z_sur_i(i,j), smb%z_sur_std(i,j), &     ! in
         smb%dz_dx_sur(i,j), smb%dz_dy_sur(i,j), smb%dz_sur(i,j), smb%f_ele(i,j), & ! in
         smb%tam_i(i,j), smb%t2m_bias_i(i,j,doy), smb%dTvar, smb%gam_i(i,j), smb%tstd_i(i,j), smb%ram_i(i,j), &
@@ -537,7 +538,7 @@ contains
         smb%snow_grain(i,j), smb%dust_con(i,j), & ! out
         smb%alb_vis_dir(i,j), smb%alb_nir_dir(i,j), smb%alb_vis_dif(i,j), smb%alb_nir_dif(i,j), &   ! out
         smb%alb_snow_vis_dir(i,j), smb%alb_snow_nir_dir(i,j), smb%alb_snow_vis_dif(i,j), smb%alb_snow_nir_dif(i,j), &   ! out
-        smb%dt_snowfree(i,j), smb%alb_bg(i,j), smb%albedo(i,j), smb%cld(i,j), smb%swnet(i,j), smb%swnet_min(i,j), smb%swdown(i,j), smb%lwdown(i,j), &  ! out
+        smb%dt_snowfree(i,j), smb%alb_bg_vis(i,j), smb%alb_bg_nir(i,j), smb%albedo(i,j), smb%cld(i,j), smb%swnet(i,j), smb%swnet_min(i,j), smb%swdown(i,j), smb%lwdown(i,j), &  ! out
         smb%flx_g(i,j), smb%dflxg_dT(i,j), smb%flx_melt(i,j), smb%flx_sh(i,j), smb%flx_lwu(i,j), smb%flx_lh(i,j), smb%evp(i,j), &   ! out
         smb%num_lh(i,j), smb%num_sh(i,j), smb%num_sw(i,j), smb%num_lw(i,j), smb%denom_lh(i,j), smb%denom_sh(i,j), smb%denom_lw(i,j), &  ! out
         smb%f_sh(i,j), smb%f_e(i,j), smb%f_lh(i,j), smb%f_lw(i,j), & ! out
@@ -814,6 +815,7 @@ contains
     type(map_class) :: maps_maxice_to_ice
     integer, dimension(:,:), allocatable :: maxi
     real(wp), dimension(:), allocatable :: lon_maxi, lat_maxi
+    real(wp), dimension(:,:), allocatable :: alb_bare_vis_lr, alb_bare_nir_lr
 
 
     call smb_params_init
@@ -838,6 +840,8 @@ contains
     allocate(smb%melt_ice_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nmon_year), source=0._wp)
     dlon_sur = cmn_grid%lon(2,1)-cmn_grid%lon(1,1)
     dlat_sur = cmn_grid%lat(1,2)-cmn_grid%lat(1,1)
+    smb%grid_smb_to_cmn%i_lowres = 0
+    smb%grid_smb_to_cmn%j_lowres = 0
     smb%grid_smb_to_cmn%ncells = 0
     do i=1,cmn_grid%G%nx
       do j=1,cmn_grid%G%ny
@@ -1050,7 +1054,10 @@ contains
     call grid_allocate(smb%grid, smb%albedo           )
     call grid_allocate(smb%grid, smb%f_ice            )
     call grid_allocate(smb%grid, smb%f_ice_old        )
-    call grid_allocate(smb%grid, smb%alb_bg           )
+    call grid_allocate(smb%grid, smb%alb_bg_vis       )
+    call grid_allocate(smb%grid, smb%alb_bg_nir       )
+    call grid_allocate(smb%grid, smb%alb_bare_vis     )
+    call grid_allocate(smb%grid, smb%alb_bare_nir     )
     call grid_allocate(smb%grid, smb%dt_snowfree      )
     call grid_allocate(smb%grid, smb%alb_ice          )
     call grid_allocate(smb%grid, smb%alb_vis_dir )
@@ -1133,6 +1140,42 @@ contains
     call grid_allocate(smb%grid, smb%simple%runoff          )
     call grid_allocate(smb%grid, smb%simple%smb             )
     call grid_allocate(smb%grid, smb%simple%t_ice           )
+
+    ! bare soil/desert albedo, read on coupler grid (same as land model)
+    allocate(alb_bare_vis_lr(cmn_grid%G%nx,cmn_grid%G%ny))
+    allocate(alb_bare_nir_lr(cmn_grid%G%nx,cmn_grid%G%ny))
+    if (l_uniform_bare_alb) then
+      alb_bare_vis_lr = surf_par%alb_bare_vis_u
+      alb_bare_nir_lr = surf_par%alb_bare_nir_u
+    else
+      call nc_read(trim(alb_bare_file), "a_vis", alb_bare_vis_lr)
+      call nc_read(trim(alb_bare_file), "a_nir", alb_bare_nir_lr)
+    endif
+    if (l_uniform_bare_alb_polar) then
+      ! set to constant value in mid- to high latitudes (poleward of 50°)
+      do i=1,cmn_grid%G%nx
+        do j=1,cmn_grid%G%ny
+          if (abs(cmn_grid%lat(i,j)).gt.50._wp) then
+            alb_bare_vis_lr(i,j) = surf_par%alb_bare_vis_polar
+            alb_bare_nir_lr(i,j) = surf_par%alb_bare_nir_polar
+          endif
+        enddo
+      enddo
+    endif
+    ! assign value of corresponding coupler grid cell to each smb grid cell (no interpolation)
+    do i=1,smb%grid%G%nx
+      do j=1,smb%grid%G%ny
+        ii = smb%grid_smb_to_cmn%i_lowres(i,j)
+        jj = smb%grid_smb_to_cmn%j_lowres(i,j)
+        if (ii.eq.0 .or. jj.eq.0) then
+          print *,'ERROR in smb_init: no coupler grid cell found for smb grid cell',i,j
+          error stop
+        endif
+        smb%alb_bare_vis(i,j) = alb_bare_vis_lr(ii,jj)
+        smb%alb_bare_nir(i,j) = alb_bare_nir_lr(ii,jj)
+      enddo
+    enddo
+    deallocate(alb_bare_vis_lr, alb_bare_nir_lr)
 
     ! initialize smb_in variables
     smb_in%z_sur = 0._wp
@@ -1545,7 +1588,10 @@ contains
     deallocate(smb%albedo           )
     deallocate(smb%f_ice            )
     deallocate(smb%f_ice_old        )
-    deallocate(smb%alb_bg           )
+    deallocate(smb%alb_bg_vis       )
+    deallocate(smb%alb_bg_nir       )
+    deallocate(smb%alb_bare_vis     )
+    deallocate(smb%alb_bare_nir     )
     deallocate(smb%alb_ice          )
     deallocate(smb%dt_snowfree      )
     deallocate(smb%alb_vis_dir )

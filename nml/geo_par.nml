@@ -25,6 +25,9 @@
  l_close_iberia   = T           ! close the strait through Iberia (Alboran-Biscay v-face at 40N) by removing the Biscay cell (-2.5E,42.5N)?
  l_close_hudson   = F           ! enforce closed Hudson strait?
  l_close_baltic   = F           ! enforce disconnected Baltic Sea?
+ l_close_custom   = F           ! enforce closure (ocean fraction=0) of user-specified grid cells?
+ i_close_custom   = 16          ! i-indices (1..72, from 180W eastward) of grid cells to close, only for l_close_custom==T (max 50 cells)
+ j_close_custom   = 23          ! j-indices (1..36, from 90S northward) of grid cells to close, only for l_close_custom==T (max 50 cells)
  i_fix_cell_grl   = 0
  n_coast_cells = 10             ! number of coastal cells over which runoff is spread
  l_runoff_frac = T              ! split the runoff of each coarse cell among its high resolution destination cells, by fraction of points (T),

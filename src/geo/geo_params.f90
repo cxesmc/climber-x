@@ -28,6 +28,7 @@ module geo_params
   use precision, only : wp
   use nml
   use control, only : out_dir
+  use climber_grid, only : ni, nj
 
   implicit none
 
@@ -61,7 +62,12 @@ module geo_params
   logical :: l_close_iberia
   logical :: l_close_hudson
   logical :: l_close_baltic
-  logical :: l_ocn_topo          !! topology-preserving coarse ocean mask (see ocn_topology.f90)?
+  logical :: l_close_custom
+  integer, parameter :: n_close_custom_max = 50
+  integer :: i_close_custom(n_close_custom_max)
+  integer :: j_close_custom(n_close_custom_max)
+  integer :: n_close_custom
+  logical :: l_ocn_topo         !! topology-preserving coarse ocean mask (see ocn_topology.f90)?
   real(wp) :: z_sill_ocn_topo    !! m, high resolution ocean pixels connect across a coarse face only if deeper than this
   real(wp) :: f_sub_ocn_topo     !! minimum fraction of a coarse cell for an ocean body within it to be checked
   integer :: k_ocn_topo          !! locality radius of the connectivity check (hops)
@@ -123,6 +129,8 @@ subroutine geo_par_load(filename)
 
     character (len=*) :: filename
 
+    integer :: n
+
 
     ! Read parameters from file
     write(*,*) "geo parameters ==========="
@@ -141,6 +149,11 @@ subroutine geo_par_load(filename)
     call nml_read(filename,"geo_par","l_close_iberia",l_close_iberia)
     call nml_read(filename,"geo_par","l_close_hudson",l_close_hudson)
     call nml_read(filename,"geo_par","l_close_baltic",l_close_baltic)
+    call nml_read(filename,"geo_par","l_close_custom",l_close_custom)
+    i_close_custom(:) = 0
+    j_close_custom(:) = 0
+    call nml_read(filename,"geo_par","i_close_custom",i_close_custom)
+    call nml_read(filename,"geo_par","j_close_custom",j_close_custom)
     call nml_read(filename,"geo_par","l_ocn_topo",l_ocn_topo)
     call nml_read(filename,"geo_par","z_sill_ocn_topo",z_sill_ocn_topo)
     call nml_read(filename,"geo_par","f_sub_ocn_topo",f_sub_ocn_topo)
@@ -182,7 +195,30 @@ subroutine geo_par_load(filename)
     call nml_read(filename,"geo_par","l_write_timer",l_write_timer)
     call nml_read(filename,"geo_par","l_output_hires",l_output_hires)
 
- 
+    ! check user-specified grid cells to be closed
+    n_close_custom = 0
+    if (l_close_custom) then
+      do n=1,n_close_custom_max
+        if (i_close_custom(n).le.0 .or. j_close_custom(n).le.0) exit
+        n_close_custom = n
+      enddo
+      if (count(i_close_custom.gt.0).ne.n_close_custom .or. count(j_close_custom.gt.0).ne.n_close_custom) then
+        print *,'ERROR in geo_par: i_close_custom and j_close_custom must contain the same number of positive indices'
+        stop
+      endif
+      do n=1,n_close_custom
+        if (i_close_custom(n).gt.ni .or. j_close_custom(n).gt.nj) then
+          print *,'ERROR in geo_par: grid cell to be closed outside of grid: ',i_close_custom(n),j_close_custom(n)
+          stop
+        endif
+      enddo
+      print *,'closing custom ocean grid cells (i,j):'
+      do n=1,n_close_custom
+        print *,i_close_custom(n),j_close_custom(n)
+      enddo
+    endif
+
+
    return
 
 end subroutine geo_par_load

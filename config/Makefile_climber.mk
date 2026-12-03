@@ -197,7 +197,7 @@ files_smb = smb_model.f90 smb_params.f90 smb_grid.f90 smb_def.f90 smb_out.f90 \
 tmp_smb = $(patsubst %.f90, %.o, $(files_smb) )
 obj_smb = $(patsubst %, $(objdir)/%, $(tmp_smb) )
 # dummy
-files_smb_dummy = .smb_model_dummy.f90 smb_def.f90 .smb_out_dummy.f90
+files_smb_dummy = .smb_model_dummy.f90 smb_def.f90 smb_params.f90 .smb_out_dummy.f90
 tmp_smb_dummy = $(patsubst %.f90, %.o, $(files_smb_dummy) )
 obj_smb_dummy = $(patsubst %, $(objdir)/%, $(tmp_smb_dummy) )
 ########################################################################
@@ -251,7 +251,7 @@ $(objdir)/climber_clim.o : $(dir_main)climber.f90 \
 	$(objdir)/atm_out.o $(objdir)/ocn_out.o $(objdir)/sic_out.o $(objdir)/lnd_out.o \
 	$(objdir)/.bgc_out.o $(objdir)/co2_out.o $(objdir)/ch4_out.o $(objdir)/n2o_out.o \
 	$(objdir)/.smb_out_dummy.o $(objdir)/.bmb_out_dummy.o $(objdir)/geo_out.o \
-	$(objdir)/coupler_nobgc.o $(objdir)/cmn_out_nobgc.o $(objdir)/.bgc_def.o $(objdir)/.bgc_params.o $(objdir)/atm_def.o $(objdir)/bmb_def.o $(objdir)/ch4_def.o $(objdir)/co2_def.o $(objdir)/geo_def.o $(objdir)/ice_def.o $(objdir)/lnd_def.o $(objdir)/n2o_def.o $(objdir)/ocn_def.o $(objdir)/ocn_params.o $(objdir)/precision.o $(objdir)/sic_def.o $(objdir)/smb_def.o
+	$(objdir)/coupler_nobgc.o $(objdir)/cmn_out_nobgc.o $(objdir)/.bgc_def.o $(objdir)/.bgc_params.o $(objdir)/atm_def.o $(objdir)/bmb_def.o $(objdir)/ch4_def.o $(objdir)/co2_def.o $(objdir)/geo_def.o $(objdir)/ice_def.o $(objdir)/lnd_def.o $(objdir)/n2o_def.o $(objdir)/ocn_def.o $(objdir)/ocn_params.o $(objdir)/precision.o $(objdir)/sic_def.o $(objdir)/smb_def.o $(objdir)/smb_params.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
 $(objdir)/climber_clim_bgc.o : $(dir_main)climber.f90 \
@@ -263,7 +263,7 @@ $(objdir)/climber_clim_bgc.o : $(dir_main)climber.f90 \
 	$(objdir)/atm_out.o $(objdir)/ocn_out.o $(objdir)/sic_out.o $(objdir)/lnd_out.o \
 	$(objdir)/bgc_out.o $(objdir)/co2_out.o $(objdir)/ch4_out.o $(objdir)/n2o_out.o \
 	$(objdir)/.smb_out_dummy.o $(objdir)/.bmb_out_dummy.o $(objdir)/geo_out.o \
-	$(objdir)/coupler.o $(objdir)/cmn_out.o $(objdir)/atm_def.o $(objdir)/bgc_def.o $(objdir)/bgc_params.o $(objdir)/bmb_def.o $(objdir)/ch4_def.o $(objdir)/co2_def.o $(objdir)/geo_def.o $(objdir)/ice_def.o $(objdir)/lnd_def.o $(objdir)/n2o_def.o $(objdir)/ocn_def.o $(objdir)/ocn_params.o $(objdir)/precision.o $(objdir)/sic_def.o $(objdir)/smb_def.o
+	$(objdir)/coupler.o $(objdir)/cmn_out.o $(objdir)/atm_def.o $(objdir)/bgc_def.o $(objdir)/bgc_params.o $(objdir)/bmb_def.o $(objdir)/ch4_def.o $(objdir)/co2_def.o $(objdir)/geo_def.o $(objdir)/ice_def.o $(objdir)/lnd_def.o $(objdir)/n2o_def.o $(objdir)/ocn_def.o $(objdir)/ocn_params.o $(objdir)/precision.o $(objdir)/sic_def.o $(objdir)/smb_def.o $(objdir)/smb_params.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
 $(objdir)/climber_clim_ice.o : $(dir_main)climber.f90 \
@@ -876,7 +876,7 @@ $(objdir)/ocn_topology.o : $(dir_geo)ocn_topology.f90 $(objdir)/geo_params.o $(o
 $(objdir)/ocn_mask.o : $(dir_geo)ocn_mask.f90 $(objdir)/ocn_topology.o $(objdir)/fill_ocean.o $(objdir)/geo_grid.o $(objdir)/geo_params.o $(objdir)/precision.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
-$(objdir)/geo_params.o : $(dir_geo)geo_params.f90 $(objdir)/control.o $(objdir)/precision.o
+$(objdir)/geo_params.o : $(dir_geo)geo_params.f90 $(objdir)/control.o $(objdir)/climber_grid.o $(objdir)/precision.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
 $(objdir)/geo_grid.o : $(dir_geo)geo_grid.f90 $(objdir)/climber_grid.o $(objdir)/constants.o $(objdir)/control.o $(objdir)/geo_params.o $(objdir)/precision.o
