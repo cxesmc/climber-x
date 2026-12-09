@@ -38,12 +38,12 @@ module sic_params
   real(wp) :: h_snow_min
   real(wp) :: h_sic_max
   real(wp) :: h_snow_max
-  real(wp) :: diffsic
   real(wp) :: i_ice_albedo
   real(wp) :: alb_sic_vis
   real(wp) :: alb_sic_nir
   real(wp) :: c_alb_sic
   integer :: i_adv
+  real(wp) :: cfl_adv_max   !! adaptive implicit advection: max explicit outflow Courant number per cell, 0 = fully explicit
   logical :: l_adv_on_area  !! transport sea ice and snow volume as tracers on ice area, used only if i_fsic>1
   integer :: i_fsic
   real(wp) :: f_sic_max
@@ -153,7 +153,6 @@ contains
 
     ! Read parameters from file
     write(*,*) "sea ice parameters ==========="
-    call nml_read(filename,"sic_par","diffsic",diffsic)
     call nml_read(filename,"sic_par","f_sic_min",f_sic_min)
     call nml_read(filename,"sic_par","h_sic_min",h_sic_min)
     call nml_read(filename,"sic_par","h_snow_min",h_snow_min)
@@ -167,6 +166,7 @@ contains
     call nml_read(filename,"sic_par","c_alb_sic",c_alb_sic)
     call nml_read(filename,"sic_par","i_fsic",i_fsic)
     call nml_read(filename,"sic_par","i_adv",i_adv)
+    call nml_read(filename,"sic_par","cfl_adv_max",cfl_adv_max)
     call nml_read(filename,"sic_par","l_adv_on_area",l_adv_on_area)
     call nml_read(filename,"sic_par","f_sic_max",f_sic_max)
     call nml_read(filename,"sic_par","f_sic_pow",f_sic_pow)
