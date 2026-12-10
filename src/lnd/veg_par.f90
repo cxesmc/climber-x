@@ -56,9 +56,8 @@ contains
     real(wp), dimension(:), intent(inout) :: lai
 
     integer :: n
-    real(wp) :: lai_old, t2m_veg, f_deciduous, f_deciduous_T, f_deciduous_gdd5
+    real(wp) :: lai_old, t2m_veg, f_deciduous
     real(wp), parameter :: dT_dec = 5._wp ! degC
-    real(wp), parameter :: dgdd5_dec = 200._wp 
     real(wp), parameter :: phen_max  = 250._wp !210._wp
     real(wp), parameter :: phen_min  = 10._wp
 
@@ -80,10 +79,8 @@ contains
           gdd(n) = gdd(n) + (t2m(n)-T0-pft_par%t_base_phen(n)) * dt_day
         endif
 
-        ! factor for smooth transition between evergreen and deciduous
-        f_deciduous_T = min(1._wp,max(0._wp,1._wp-1._wp/(2._wp*dT_dec)*(t2m_min_mon-T0-pft_par%t_cmon_phen(n)+dT_dec)))
-        f_deciduous_gdd5 = min(1._wp,max(0._wp,1._wp-1._wp/(2._wp*dgdd5_dec)*(gdd5-pft_par%gdd5_phen(n)+dgdd5_dec)))
-        f_deciduous = max(f_deciduous_T,f_deciduous_gdd5)
+        ! deciduous fraction from the coldest month temperature only (smooth transition over +-dT_dec)
+        f_deciduous = min(1._wp,max(0._wp,1._wp-1._wp/(2._wp*dT_dec)*(t2m_min_mon-T0-pft_par%t_cmon_phen(n)+dT_dec)))
 
         ! deciduous
         if (f_deciduous.gt.0._wp) then
@@ -261,7 +258,13 @@ contains
     do n=1,npft
 
       ! increased disturbance rate if outside bioclimatic limit
-      lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. (t2m_min_mon-T0).le.pft_par%t_cmon_max(n) .and. gdd5.ge.pft_par%gdd5_min(n) .and. sum(theta_w(:)*root_frac(:,n)).le.pft_par%theta_w_max(n)
+      if (veg_par%i_bio_lim.eq.1) then
+        ! only the frost and soil wetness limits kill, t_cmon_max and gdd5_min act on establishment in dyn_veg
+        lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. sum(theta_w(:)*root_frac(:,n)).le.pft_par%theta_w_max(n)
+      else
+        lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. (t2m_min_mon-T0).le.pft_par%t_cmon_max(n) .and. gdd5.ge.pft_par%gdd5_min(n) &
+          .and. sum(theta_w(:)*root_frac(:,n)).le.pft_par%theta_w_max(n)
+      endif
       if (.not.lim_bio) then
         fac_lim_bio = 100._wp
       else

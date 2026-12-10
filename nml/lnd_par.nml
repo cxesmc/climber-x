@@ -288,6 +288,12 @@
     gamma_phen = 15.            ! days, leaf senescence time scale
     l_sla_dec = T               ! blend specific leaf area of trees and shrubs between evergreen (sla_bl, sla_nl, sla_sh) and deciduous with the deciduous fraction?
     c_sla_dec = 2.              ! ratio of deciduous to evergreen specific leaf area of trees and shrubs (only if l_sla_dec)
+    i_bio_lim = 0               ! bioclimatic limits:
+                                ! 0 = outside t_cmon_min, t_cmon_max, gdd5_min or theta_w_max the minimum disturbance rate is multiplied by 100
+                                ! 1 = only t_cmon_min (frost kill) and theta_w_max multiply the disturbance rate by 100; t_cmon_max and gdd5_min only block
+                                !     expansion (establishment), plus carbon starvation mortality gamma_cb_max*(1-NPP/NPP_crit) where
+                                !     NPP_crit is the NPP needed to sustain LAI=lai_min
+    gamma_cb_max = 0.2          ! 1/yr, maximum carbon starvation mortality rate (only for i_bio_lim==1)
     sai_scale    = 0.1          ! scale factor for calculation of stem area index from balanced leaf are index
     veg_h_min = 0.3             ! m, minimum height of vegetation
     f_lit_to_ice = 1.           ! fraction of vegetation carbon beeing buried under ice when ice sheets are expanding
@@ -340,7 +346,6 @@
     gamma_dist_grass = 0.05     		! 1/yr, minimum disturbance rate for grass
     gamma_dist_shrub = 0.02     		! 1/yr, minimum disturbance rate for shrubs 
     t_base_phen = 5. 2. 0. 5. 2.		! degC, base temperature for phenology
-    gdd5_phen = 0. 600. 0. 0. 900.  		! K, growing degree above 5 degC threshold for decidous
     gdd5_min   = 1200. 350. 0. 0. 0. 		! minimum gdd(5°C) for establishment, LJ
     ramp = 300 200 50 100 100 			! LPJ, gdd when full leaf
     t_cmon_phen = 5. -30. 0. 0. -40. 		! degC, threshold coldest month temperature for decidous
@@ -381,6 +386,7 @@
     psi_c = 0 0 0 0 0				! cavitation water potential (Matthaeus 2022 Stems matter) [Pa]
     !mort_fire = 0.7 0.7 0.15 0.15 0.4          ! PFT-speficic mortality from fire disturbance
     mort_fire = 1.0 1.0 1.0 1.0 1.0          	! PFT-speficic mortality from fire disturbance
+
     !------------------------------------------------------------------------------------
     ! weathering
     !------------------------------------------------------------------------------------
@@ -422,7 +428,7 @@
                                 ! theta_sat*(p_psi_min/psi_sat)**(-1/b_u) at p_psi_min = -150 m (-15 bar)
     psi_sat_u    = -0.2         ! m, uniform matric potential at saturation, -0.19 (-0.71 - -0.05)
     k_sat_u      = 100          ! kg/m2/day, uniform hydraulic conductivity at saturation, 520 (86 - 1900)
-    b_u          = 3            ! integer, unifrom Clapp-Horneberger parameter, 6 (4 - 14)
+    b_u          = 6            ! integer, unifrom Clapp-Horneberger parameter, 6 (4 - 14)
     k_exp_u      = -1           ! integer, uniform exponent of the hydraulic conductivity curve kappa = k_sat*(theta/theta_sat)**k_exp_u. 
                                 ! -1 uses the Clapp-Hornberger/Burdine relation k_exp = 2*b_u+3
                                 ! CONSTRAINT: k_exp_u > b_u+1 is required, otherwise the soil water diffusivity D = kappa*dpsi/dtheta ~ S**(k_exp_u-b_u-1) 

@@ -272,6 +272,8 @@ module lnd_params
     real(wp) :: gamma_ice   !! disturbance rate from ice sheets [1/s]
     real(wp) :: z_veg_std_crit !! critical sub-grid topography standard deviation for disturbance rate from ice sheets [m]
     integer :: i_fire      !! fire disturbance parameterisations
+    integer :: i_bio_lim   !! bioclimatic limits: 0 = all limits as x100 disturbance, 1 = t_cmon_min survival, t_cmon_max/gdd5_min establishment only, + carbon starvation mortality
+    real(wp) :: gamma_cb_max !! maximum carbon starvation mortality rate (i_bio_lim=1) [1/s]
     real(wp) :: tau_fire    !! fire disturbance time scale [yr]
     real(wp) :: theta_fire_crit !! critical soil moisture for fire, Thonicke 2001 ~0.4 for relative soil moisture [m3/m3]    
     real(wp) :: cveg_fire_low  = 0.2_wp   !! value of aboveground biomass below which no fire [kgC/m2]
@@ -321,7 +323,6 @@ module lnd_params
     real(wp), dimension(npft) :: alb_bg_vis = (/ 0.1_wp, 0.1_wp, 0.1_wp, 0.1_wp, 0.1_wp/)
     real(wp), dimension(npft) :: alb_bg_nir = (/ 0.15_wp, 0.15_wp, 0.15_wp, 0.15_wp, 0.15_wp/)
     ! phenology parameters
-    real(wp), dimension(npft) :: gdd5_phen   ! K, threshold growing degree above 5 degC for decidous
     real(wp), dimension(npft) :: t_base_phen != (/ 5.0_wp , 2.0_wp , 0.0_wp , 5.0_wp , 2.0_wp /) ! degC,base temperature for phenology
     real(wp), dimension(npft) :: t_cmon_phen != (/ 5.0_wp ,-30._wp, 0.0_wp , 0.0_wp , -35._wp /) ! degC, threshold temperature for decidous
     real(wp), dimension(npft) :: ramp        != (/ 300._wp , 200._wp , 50._wp , 100._wp , 100._wp /) ! LPJ, gdd when full leaf
@@ -917,12 +918,12 @@ subroutine lnd_par_load
     veg_par%gamma_phen = 1._wp/veg_par%gamma_phen / sec_day
     call nml_read(filename,"lnd_par","l_sla_dec",veg_par%l_sla_dec)
     call nml_read(filename,"lnd_par","c_sla_dec",veg_par%c_sla_dec)
-    call nml_read(filename,"lnd_par","gdd5_phen",pft_par%gdd5_phen)
     call nml_read(filename,"lnd_par","t_base_phen",pft_par%t_base_phen)
     call nml_read(filename,"lnd_par","ramp",pft_par%ramp)
     call nml_read(filename,"lnd_par","t_cmon_phen",pft_par%t_cmon_phen)
     call nml_read(filename,"lnd_par","t_cmon_min",pft_par%t_cmon_min)
     call nml_read(filename,"lnd_par","t_cmon_max",pft_par%t_cmon_max)
+    call nml_read(filename,"lnd_par","gdd5_min",pft_par%gdd5_min)
     call nml_read(filename,"lnd_par","theta_w_max",pft_par%theta_w_max)
     call nml_read(filename,"lnd_par","t_co2_low",pft_par%t_co2_low)
     call nml_read(filename,"lnd_par","t_co2_high",pft_par%t_co2_high)
@@ -968,6 +969,9 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","veg_h_min",veg_par%veg_h_min)
     call nml_read(filename,"lnd_par","f_lit_to_ice",veg_par%f_lit_to_ice)
     call nml_read(filename,"lnd_par","i_fire",veg_par%i_fire)
+    call nml_read(filename,"lnd_par","i_bio_lim",veg_par%i_bio_lim)
+    call nml_read(filename,"lnd_par","gamma_cb_max",veg_par%gamma_cb_max)
+    veg_par%gamma_cb_max = veg_par%gamma_cb_max/sec_year
     call nml_read(filename,"lnd_par","tau_fire",veg_par%tau_fire)
     veg_par%tau_fire = veg_par%tau_fire*sec_year
     call nml_read(filename,"lnd_par","theta_fire_crit",veg_par%theta_fire_crit)
