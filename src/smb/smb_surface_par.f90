@@ -44,7 +44,7 @@ contains
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine surface_albedo(z_sur_std, f_ice, alb_ice, h_snow, w_snow, w_snow_max, snow, &
                         t_skin, dust_dep, coszm, &
-                        snow_grain, dust_con, f_snow, dt_snowfree, alb_bg, &
+                        snow_grain, dust_con, f_snow, dt_snowfree, alb_bare_vis, alb_bare_nir, alb_bg_vis, alb_bg_nir, &
                         alb_snow_vis_dir, alb_snow_nir_dir, alb_snow_vis_dif, alb_snow_nir_dif, &
                         alb_vis_dir, alb_nir_dir, alb_vis_dif, alb_nir_dif)
 
@@ -59,7 +59,8 @@ contains
     real(wp), intent(inout) :: snow_grain, dust_con
     real(wp), intent(inout) :: f_snow
     real(wp), intent(inout) :: dt_snowfree
-    real(wp), intent(inout) :: alb_bg
+    real(wp), intent(in) :: alb_bare_vis, alb_bare_nir
+    real(wp), intent(inout) :: alb_bg_vis, alb_bg_nir
     real(wp), intent(inout) :: alb_snow_vis_dir, alb_snow_nir_dir, alb_snow_vis_dif, alb_snow_nir_dif
     real(wp), intent(inout) :: alb_vis_dir, alb_nir_dir, alb_vis_dif, alb_nir_dif
 
@@ -122,13 +123,14 @@ contains
 
     ! background albedo
     ! weight ice and bare soil according to sub-grid ice fraction
-    alb_bg = f_ice*alb_ice + (1._wp-f_ice)*surf_par%alb_soil
+    alb_bg_vis = f_ice*alb_ice + (1._wp-f_ice)*alb_bare_vis
+    alb_bg_nir = f_ice*alb_ice + (1._wp-f_ice)*alb_bare_nir
 
     ! allband surface albedo for direct and diffuse radiation 
-    alb_vis_dir = f_snow * alb_snow_vis_dir + (1._wp-f_snow) * alb_bg
-    alb_nir_dir = f_snow * alb_snow_nir_dir + (1._wp-f_snow) * alb_bg
-    alb_vis_dif = f_snow * alb_snow_vis_dif + (1._wp-f_snow) * alb_bg
-    alb_nir_dif = f_snow * alb_snow_nir_dif + (1._wp-f_snow) * alb_bg
+    alb_vis_dir = f_snow * alb_snow_vis_dir + (1._wp-f_snow) * alb_bg_vis
+    alb_nir_dir = f_snow * alb_snow_nir_dir + (1._wp-f_snow) * alb_bg_nir
+    alb_vis_dif = f_snow * alb_snow_vis_dif + (1._wp-f_snow) * alb_bg_vis
+    alb_nir_dif = f_snow * alb_snow_nir_dif + (1._wp-f_snow) * alb_bg_nir
 
 
     return

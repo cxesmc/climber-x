@@ -12,8 +12,22 @@ module ice_model
     public :: ice_init 
     public :: ice_end 
     public :: ice_write_restart
+    public :: ice_restart_period
 
-contains 
+contains
+
+    integer function ice_restart_period(model,idx_dom)
+        ! no ice model: no multi-year recomputation cadence
+
+        implicit none
+
+        character(len=*), intent(IN) :: model
+        integer,          intent(IN) :: idx_dom
+
+        ice_restart_period = 1
+
+    end function ice_restart_period
+
     
     subroutine ice_update(ice,idx_dom,model,n_year_ice,time,time_out_ice)
         ! This routine serves as the climberx interface to an ice sheet
