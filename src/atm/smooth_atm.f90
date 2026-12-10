@@ -595,21 +595,25 @@ contains
   !                 untouched. m = 0 is kept: the zonal mean of each row, and so
   !                 the area integral, is conserved exactly.
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine polar_filter_taper(x, cosl, cosc)
+  subroutine polar_filter_taper(x, cosl, cosc, npow)
 
     implicit none
 
     real(wp), intent(inout) :: x(:,:)
     real(wp), intent(in) :: cosl(:)
     real(wp), intent(in) :: cosc      ! cos of the cutoff latitude
+    integer, intent(in), optional :: npow   ! power of the taper factor (the filter applied npow times), default 1
 
-    integer :: j
+    integer :: j, np
+
+    np = 1
+    if (present(npow)) np = max(1,npow)
 
     call polar_filter_plan(size(x,1))
 
     !$omp parallel do private(j)
     do j=1,size(x,2)
-      if (cosl(j).lt.cosc) call polar_filter_taper_row(x(:,j), cosl(j)/cosc)
+      if (cosl(j).lt.cosc) call polar_filter_taper_row(x(:,j), cosl(j)/cosc, np)
     enddo
     !$omp end parallel do
 
@@ -618,13 +622,14 @@ contains
   end subroutine polar_filter_taper
 
 
-  ! one row: wavenumber m multiplied by min(1, r/sin(pi*m/n)), r = cos(lat)/cos(lat_cutoff) < 1
-  subroutine polar_filter_taper_row(xr, r)
+  ! one row: wavenumber m multiplied by min(1, r/sin(pi*m/n))**np, r = cos(lat)/cos(lat_cutoff) < 1
+  subroutine polar_filter_taper_row(xr, r, np)
 
     implicit none
 
     real(wp), intent(inout) :: xr(:)
     real(wp), intent(in) :: r
+    integer, intent(in) :: np
 
     integer :: n, m
     real(wp), parameter :: pi = 3.14159265358979323846_wp
@@ -637,7 +642,7 @@ contains
     call fftw_execute_dft_r2c(plan_pf_r2c, rowr, rowc)
     ! wavenumber m is rowc(m+1)
     do m=1,n/2
-      rowc(m+1) = rowc(m+1)*min(1._wp, r/sin(pi*real(m,wp)/real(n,wp)))
+      rowc(m+1) = rowc(m+1)*min(1._wp, r/sin(pi*real(m,wp)/real(n,wp)))**np
     enddo
     call fftw_execute_dft_c2r(plan_pf_c2r, rowc, rowr)
     xr = rowr/real(n,wp)   ! FFTW is unnormalised

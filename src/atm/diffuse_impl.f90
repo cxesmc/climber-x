@@ -7,7 +7,7 @@
 !            temperature, column water, dust and CO2).
 !
 !            EXACT 2D EQUIVALENT. Because the diffusivity has a fixed vertical
-!            profile (uniform, or exp(-z/h_diff) folded into the face masses),
+!            profile (uniform up to p_top_diff, folded into the face masses),
 !            the column-integrated zonal diffusive convergence is reproduced
 !            exactly from 2D quantities by solving, per field,
 !
@@ -19,6 +19,10 @@
 !            levels and zeroes sub-surface layers via the face mass dplx_dif), and L
 !            is a column Laplacian present ONLY on the LHS, so it does not change
 !            WHAT is diffused - it only damps the stiff polar grid-scale modes.
+!            With c_diff_slope > 0 the explicit meridional fluxes from adifa also
+!            contain the sloping-mixing term -K*c_diff_slope*s*dX/dz (mixing along
+!            ~half the isentropic slope); it enters through conv_expl on the RHS and
+!            needs no change here, the LHS damping operator is the same.
 !
 !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 !
@@ -42,9 +46,9 @@
 module diffuse_impl_mod
 
   use atm_params, only : wp
-  use atm_params, only : tstep, hatm, ra, cp, l_dust, f_diff_wtr, diff_stab
+  use atm_params, only : tstep, hatm, ra, cp, l_dust, diff_stab
   use atm_grid, only : im, jm, jmc
-  use atm_grid, only : plx_dif, ply_dif, sqr, dxt, dxu, dy, cheat
+  use atm_grid, only : plx_dif, plx_dif0, ply_dif, sqr, dxt, dxu, dy, cheat
   use tridiag, only : tridiag_solve, cyclic_tridiag_solve
   !$ use omp_lib
 
@@ -59,7 +63,7 @@ contains
   !   Subroutine :  d i f f u s e _ i m p l
   !   Purpose    :  implicit diffusion of the prognostic columns
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine diffuse_impl(diffx, diffy, &  ! in
+  subroutine diffuse_impl(diffx, diffy, diffx_wtr, diffy_wtr, &  ! in
       ra2a, hdust, &                                                                      ! in
       fdxdse, fdxwtr, fdxdst, fdxco2, fdydse, fdywtr, fdydst, fdyco2, &                   ! inout
       tam, wcon, dam, cam, &                                                              ! inout
@@ -67,7 +71,8 @@ contains
 
     implicit none
 
-    real(wp), intent(in   ) :: diffx(:,:), diffy(:,:)
+    real(wp), intent(in   ) :: diffx(:,:), diffy(:,:)           ! dry static energy
+    real(wp), intent(in   ) :: diffx_wtr(:,:), diffy_wtr(:,:)   ! water vapour, dust and CO2
     real(wp), intent(in   ) :: ra2a(:,:)
     real(wp), intent(in   ) :: hdust(:,:)
     ! in: adifa's explicit diffusive fluxes of the current state; out: the fluxes actually
@@ -88,7 +93,6 @@ contains
     real(wp), dimension(im,jm) :: fac_dse, fac_wtr, fac_dst, fac_co2
     real(wp) :: heff
     real(wp) :: wcon_old(im,jm)
-    real(wp) :: diffx_wtr(size(diffx,1),size(diffx,2)), diffy_wtr(size(diffy,1),size(diffy,2))   ! water vapour diffusivities (EKE part x f_diff_wtr, as in adifa)
 
 
     ! implicit diffusion (zonal sweep then meridional sweep) 
@@ -122,8 +126,6 @@ contains
     enddo
     !$omp end parallel do
 
-    diffx_wtr = f_diff_wtr*diffx
-    diffy_wtr = f_diff_wtr*diffy
 
     ! The rows (zonal sweep) and then the columns (meridional sweep) of all tracers are
     ! independent, so each sweep is one parallel loop over tracers x rows (columns).
@@ -140,9 +142,9 @@ contains
       case (2)
         call zonal_row(j, wcon, diffx_wtr, fac_wtr, .false., fdxwtr)
       case (3)
-        call zonal_row(j, cam, diffx, fac_co2, .true., fdxco2)
+        call zonal_row(j, cam, diffx_wtr, fac_co2, .true., fdxco2)
       case (4)
-        call zonal_row(j, dam, diffx, fac_dst, .true., fdxdst)
+        call zonal_row(j, dam, diffx_wtr, fac_dst, .true., fdxdst)
       end select
     enddo
     !$omp end parallel do
@@ -156,9 +158,9 @@ contains
       case (2)
         call merid_col(i, wcon, diffy_wtr, fac_wtr, .false., fdywtr)
       case (3)
-        call merid_col(i, cam, diffy, fac_co2, .true., fdyco2)
+        call merid_col(i, cam, diffy_wtr, fac_co2, .true., fdyco2)
       case (4)
-        call merid_col(i, dam, diffy, fac_dst, .true., fdydst)
+        call merid_col(i, dam, diffy_wtr, fac_dst, .true., fdydst)
       end select
     enddo
     !$omp end parallel do
@@ -201,19 +203,19 @@ contains
 
     integer :: i, ip, imi
     real(wp) :: g
-    real(wp) :: dxf(im), wx(im)
+    real(wp) :: dxf(im)
     real(wp) :: a(im), b(im), c(im), r(im), sol(im)
 
 
       ! zonal face weights and diffusion coefficients (face i lies west of cell i)
       do i=1,im
-        if (mass_weight) then
-          wx(i) = plx_dif(i,j)
-        else
-          wx(i) = 1._wp
-        endif
         ! zonal diffusivity = EKE macro-diffusivity diffx + uniform stabilisation diffusivity diff_stab, as in adifa
-        dxf(i) = (diffx(i,j)+diff_stab)*dy*wx(i)/dxt(j)   ! kg/s per unit tracer gradient
+        ! (diff_stab on the column mass without the eddy-depth weights)
+        if (mass_weight) then
+          dxf(i) = (diffx(i,j)*plx_dif(i,j)+diff_stab*plx_dif0(i,j))*dy/dxt(j)   ! kg/s per unit tracer gradient
+        else
+          dxf(i) = (diffx(i,j)+diff_stab)*dy/dxt(j)
+        endif
       enddo
 
       do i=1,im

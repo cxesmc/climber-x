@@ -29,8 +29,8 @@ module time_step_mod
   use precision, only : dp
   use constants, only : T0, Rd, fqsat, q_sat_w, q_sat_i
   use timer, only : sec_day, year, doy
-  use atm_params, only : tstep, hatm, ra, cle, cls, l_dust, rh_max_ocn, rh_max_lnd, gams_min, hgams
-  use atm_params, only : z_q2, z_q2_ocn, p0
+  use atm_params, only : tstep, hatm, ra, cle, cls, l_dust, rh_max_ocn, rh_max_lnd, gams_min
+  use atm_params, only : z_q2, z_q2_ocn, p0, hgams
   use control, only : check_water, check_energy
   use atm_grid, only : im, jm, nm, i_ocn, i_sic, i_ice, i_lnd, sqr, cheat
   use vesta_mod, only : t_prof, rh_prof
@@ -345,6 +345,9 @@ contains
             !
             z_ab = zs(i,j,n) + merge(z_q2_ocn, z_q2, n.eq.i_ocn)
             t_ab = t_prof(zsa(i,j), z_ab, tam(i,j), gams(i,j), gamb(i,j), gamt(i,j), htrop(i,j), 1)
+            ! z_ab is real air above a (lower) surface type, not the imaginary column below the cell-mean surface:
+            ! undo the shift of t_prof's below-ground branch there (surface layer left out below ground)
+            if (z_ab.lt.zsa(i,j)) t_ab = t_ab - (gamb(i,j)-gams(i,j))*hgams*min(1._wp,(zsa(i,j)-z_ab)/hgams)
             r_ab = rh_prof(zsa(i,j), z_ab, ram(i,j), hrm(i,j), htrop(i,j))
             q_ab = r_ab * fqsat(t_ab, p0*exp(-z_ab/hatm))
 

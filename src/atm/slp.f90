@@ -31,8 +31,9 @@ module slp_mod
   use atm_params, only : c_slp_1, c_slp_2, c_aslp_eq_hb, c_aslp_eq_lat0
   use atm_params, only : c_slp_clim_f, c_slp_clim_tau, n_slp_clim_harm
   use atm_params, only : l_aslp_temp_adv, c_aslp_temp_tau, c_aslp_temp_dT, c_aslp_temp_wtau
-  use atm_params, only : l_aslp_topo, c_aslp_sw_amp, c_aslp_sw_tau, c_aslp_sw_h, c_aslp_sw_umin, c_aslp_sw_lateq, n_aslp_sw
-  use atm_params, only : c_aslp_sw_fr, c_aslp_sw_nbv
+  use atm_params, only : c_aslp_sw_tau, c_aslp_sw_umin, c_aslp_sw_lateq, n_aslp_sw
+  use atm_params, only : l_aslp_sw_topo, c_aslp_sw_amp_topo, c_aslp_sw_h, c_aslp_sw_fr, c_aslp_sw_nbv
+  use atm_params, only : l_aslp_sw_eddy, c_aslp_sw_amp_eddy, c_aslp_sw_eddy
   use timer, only : nday_year
   use atm_params, only : cp
   use atm_params, only : c_mmc_had, c_mmc_fer, c_mmc_pol, c_mmc_1, c_mmc_2, i_mmc_geo, c_mmc_edge
@@ -60,9 +61,9 @@ contains
   !   Subroutine :  azslp
   !   Purpose    :  compute azonal component of sea level pressure
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine azslp(doy, tlay, htrop, zsa, uz500, u3f, frlnd, tsl, &
+  subroutine azslp(doy, tlay, htrop, zsa, uz500, u3, frlnd, tsl, eke, &
       aslp, &
-      aslp_temp, aslp_topo, &
+      aslp_temp, aslp_sw_topo, aslp_sw_eddy, &
       aslp_temp_hcoef, aslp_temp_hacc, aslp_temp_hnday, aslp_temp_hnyr, aslp_temp_lc)
 
     use, intrinsic :: iso_c_binding 
@@ -76,14 +77,16 @@ contains
     real(wp), intent(in   ) :: tlay(:,:)
     real(wp), intent(in   ) :: htrop(:,:)
     real(wp), intent(in   ) :: zsa(:,:)
-    real(wp), intent(in   ) :: uz500(:)       !! zonal mean 500 hPa zonal wind for the upstream displacement of aslp_temp, thermal wind damped with c_uter_pol
-    real(wp), intent(in   ) :: u3f(:,:,:)     !! 3D zonal wind with undamped thermal wind, previous step, used if l_aslp_topo
+    real(wp), intent(in   ) :: uz500(:)       !! zonal mean 500 hPa zonal wind for the upstream displacement of aslp_temp
+    real(wp), intent(in   ) :: u3(:,:,:)      !! 3D zonal wind, previous step, used if l_aslp_sw_topo or l_aslp_sw_eddy
     real(wp), intent(in   ) :: frlnd(:,:)     !! land fraction, used only if c_aslp_temp_dT>0
     real(wp), intent(in   ) :: tsl(:,:)       !! air temperature profile reduced to sea level (K), previous step, used only if c_aslp_temp_dT>0
+    real(wp), intent(in   ) :: eke(:,:)       !! m2/s2, eddy kinetic energy for the transient-eddy forcing of the stationary waves, used only if l_aslp_sw_eddy
 
     real(wp), intent(inout) :: aslp(:,:)
     real(wp), intent(inout) :: aslp_temp(:,:)
-    real(wp), intent(inout) :: aslp_topo(:,:)
+    real(wp), intent(inout) :: aslp_sw_topo(:,:)  !! Pa, azonal SLP of the topographically forced stationary waves (before the tapers, filter and relaxation of aslp)
+    real(wp), intent(inout) :: aslp_sw_eddy(:,:)  !! Pa, azonal SLP of the stationary waves forced by the transient-eddy vorticity flux (idem)
     real(wp), intent(inout) :: aslp_temp_hcoef(:,:,:) !! harmonic coefficients of the aslp_temp seasonal climatology, used only if c_slp_clim_f<1
     real(wp), intent(inout) :: aslp_temp_hacc(:,:,:)  !! projection of the current year's aslp_temp on the harmonics
     real(wp), intent(inout) :: aslp_temp_hnday        !! days accumulated in aslp_temp_hacc
@@ -266,28 +269,29 @@ contains
     endif
 
     !------------------------------------------------
-    ! topographic stationary planetary waves
+    ! stationary planetary waves, forced by the topography (l_aslp_sw_topo) and by the transient eddies (l_aslp_sw_eddy)
     !------------------------------------------------
 
-    if (l_aslp_topo) then
+    if (l_aslp_sw_topo .or. l_aslp_sw_eddy) then
 
       ! density converting the stationary-wave height anomaly to sea level pressure. The azonal SLP is the linearised hypsometric split of the sea level-500 hPa layer,
       !   a(slp) = p0*g/(Rd*Tm)*a(Z500) - p0*ln(2)/Tm*a(Tm) ,
       ! aslp_temp being the second term; the stationary-wave height is then read as a(Z500) and converted with
       ! the same zonal mean layer temperature (tlayz = Tm) instead of the fixed density ra at T0
       ! (ERA-Interim: p0/(Rd*Tm) = 0.98-1.10 ra, analysis/itsl0_rossby/aslp_topo_hyps.jl).
-      ! The propagation wind stays at 300 hPa (u3f at k300), which gives the best pattern
+      ! The propagation wind stays at 300 hPa (u3 at k300), which gives the best pattern
       ! (analysis/aslp_topo/level_test.jl: DJF NH r 0.64 vs 0.40 with the 500 hPa wind).
       do j=1,jm
         rho_sw(j) = p0/(Rd*tlayz(j))
       enddo
 
-      ! linear barotropic stationary waves, coupled in latitude
-      call stationary_waves(zsa, u3f, rho_sw, aslp_topo)
+      ! linear barotropic stationary waves, coupled in latitude, one response per forcing
+      call stationary_waves(zsa, u3, eke, rho_sw, aslp_sw_topo, aslp_sw_eddy)
 
     else
 
-      aslp_topo(:,:) = 0._wp
+      aslp_sw_topo(:,:) = 0._wp
+      aslp_sw_eddy(:,:) = 0._wp
 
     endif
 
@@ -359,7 +363,7 @@ contains
     ! is c S X/(1-(1-c) S) instead of S X (analysis/stationary_wave/aslp_smooth_loop.jl)
     do j=1,jm
       do i=1,im
-        aslp_frc(i,j) = aslp_temp(i,j)+aslp_topo(i,j)
+        aslp_frc(i,j) = aslp_temp(i,j)+aslp_sw_topo(i,j)+aslp_sw_eddy(i,j)
       enddo
     enddo
     ! smooth equatorial taper of the TOTAL forcing, 1-(1-c_aslp_eq_hb)*exp(-(lat/c_aslp_eq_lat0)^2) (c_aslp_eq_hb=1: none).
@@ -581,17 +585,18 @@ contains
 
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   !   Subroutine :  stationary_waves
-  !   Purpose    :  sea level pressure of the topographically forced stationary
-  !                 planetary waves from a linear barotropic model
+  !   Purpose    :  sea level pressure of the stationary planetary waves forced by
+  !                 the topography and by the transient eddies, from a linear barotropic model
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine stationary_waves(zsa, u3f, rho_sw, aslp_sw)
+  subroutine stationary_waves(zsa, u3, eke, rho_sw, aslp_sw_topo, aslp_sw_eddy)
 
     ! Steady linear barotropic vorticity equation at the equivalent barotropic level (~300 hPa),
     ! linearised about the zonal mean wind U(phi) of that level,
     !   U/(a cos) d(zeta')/dlambda + q_y v' = -r zeta' + F ,
     !   q_y = 2 Omega cos/a - (1/a) d/dphi [ (1/(a cos)) d(U cos)/dphi ] ,
-    ! forced by the low-level (~850 hPa) zonal mean flow over the topography,
-    !   F = -(U_850 f/H) (1/(a cos)) d(zsa)/dlambda .
+    ! forced by the low-level (~850 hPa) zonal mean flow over the topography (l_aslp_sw_topo),
+    !   F_t = -(U_850 f/H) (1/(a cos)) d(zsa)/dlambda ,
+    ! and by the transient-eddy vorticity flux (l_aslp_sw_eddy, F_e below).
     ! In Fourier space each zonal wavenumber n is a second order ODE in latitude,
     !   (i n U/(a cos) + r) lap_n(psi_n) + i n q_y/(a cos) psi_n = F_n ,
     ! solved as one tridiagonal system with psi = 0 at the poles. Unlike a row-by-row
@@ -599,8 +604,11 @@ contains
     ! the waves can propagate across latitudes (Rockies -> Labrador trough -> European ridge)
     ! and the solution is not tied to the K^2 = beta/U resonance of a fixed meridional wavenumber.
     ! The height anomaly f*psi/g is converted to sea level pressure assuming an equivalent
-    ! barotropic structure, aslp_sw = c_aslp_sw_amp * rho_sw*g * f*psi/g, with rho_sw = ra, or
+    ! barotropic structure, aslp_sw = c_aslp_sw_amp_* * rho_sw*g * f*psi/g, with rho_sw = ra, or
     ! p0/(Rd*Tm) with the zonal mean layer temperature (psi read as Z500).
+    ! The operator is linear, so the two forcings are solved separately with the same operator (the shared
+    ! c_aslp_sw_tau, c_aslp_sw_umin, n_aslp_sw, c_aslp_sw_lateq) and their responses are scaled independently
+    ! (c_aslp_sw_amp_topo, c_aslp_sw_amp_eddy); aslp_sw_topo+aslp_sw_eddy equals the response to the summed forcing.
     !
     ! The azonal latent heating is not used as a barotropic Rossby wave source: the equivalent barotropic
     ! conversion maps the upper-level anticyclone over the heating to the surface, i.e. a high where the
@@ -614,22 +622,31 @@ contains
     include 'fftw3.f03'
 
     real(wp), intent(in ) :: zsa(:,:)
-    real(wp), intent(in ) :: u3f(:,:,:)
+    real(wp), intent(in ) :: u3(:,:,:)
+    real(wp), intent(in ) :: eke(:,:)       !! m2/s2, eddy kinetic energy for the transient-eddy forcing (l_aslp_sw_eddy)
     real(wp), intent(in ) :: rho_sw(:)      !! kg/m3, zonal mean density converting the height anomaly to sea level pressure
-    real(wp), intent(out) :: aslp_sw(:,:)
+    real(wp), intent(out) :: aslp_sw_topo(:,:)  !! Pa, response to the topographic forcing (0 if .not.l_aslp_sw_topo)
+    real(wp), intent(out) :: aslp_sw_eddy(:,:)  !! Pa, response to the transient-eddy forcing (0 if .not.l_aslp_sw_eddy)
 
-    integer :: i, j, n, nmax
+    integer, parameter :: nf = 2     ! forcings: 1 = topography, 2 = transient eddies
+    integer :: i, j, n, nmax, l
+    logical :: l_frc(nf)
+    real(wp) :: amp(nf)
     real(wp) :: dphi, ri
     real(wp) :: phi(jm), uup(jm), ulo(jm), ue(jm), zbar(jm), qy(jm)
     real(wp) :: cph(0:jm)            ! cos at the half latitudes between j and j+1 (0 at the poles)
-    real(dp) :: frc(im,jm)
+    real(dp) :: frc(im,jm,nf)
     real(dp), dimension(im) :: rowr
     complex(dp), dimension(im/2+1) :: rowc
-    complex(dp) :: frc_hat(im/2+1,jm), psi_hat(im/2+1,jm)
+    complex(dp) :: frc_hat(im/2+1,jm,nf), psi_hat(im/2+1,jm,nf)
     real(wp) :: hfr
     real(wp) :: zeff(im,jm)
+    real(wp) :: ekez, flx_e(im,jm)
     complex(dp) :: al(jm), ad(jm), au(jm), rhs(jm), x(jm)
     type(C_PTR) :: plan_r2c, plan_c2r
+
+    l_frc = [l_aslp_sw_topo, l_aslp_sw_eddy]
+    amp   = [c_aslp_sw_amp_topo, c_aslp_sw_amp_eddy]
 
     nmax = min(n_aslp_sw, im/2-1)
     ri = 1._wp/c_aslp_sw_tau
@@ -637,10 +654,8 @@ contains
 
     do j=1,jm
       phi(j) = asin(sint(j))
-      ! u3f, not u3: the thermal wind in u3 is damped towards the poles and the equator, which removes
-      ! the subtropical jet waveguide and weakens the subpolar westerlies the waves propagate on
-      uup(j) = sum(u3f(:,j,k300))*aim
-      ulo(j) = sum(u3f(:,j,k850))*aim
+      uup(j) = sum(u3(:,j,k300))*aim
+      ulo(j) = sum(u3(:,j,k850))*aim
       ue(j)  = max(c_aslp_sw_umin, uup(j))
     enddo
     cph(0)  = 0._wp
@@ -680,24 +695,49 @@ contains
     enddo
 
     ! topographic forcing
-    frc(:,:) = 0._dp
-    do j=2,jm-1
-      do i=1,im
-        frc(i,j) = -ulo(j)*2._wp*omega*sint(j)/c_aslp_sw_h &
-          * (zeff(modulo(i,im)+1,j)-zeff(modulo(i-2,im)+1,j))/(2._wp*dxt(j))
+    frc(:,:,:) = 0._dp
+    if (l_aslp_sw_topo) then
+      do j=2,jm-1
+        do i=1,im
+          frc(i,j,1) = -ulo(j)*2._wp*omega*sint(j)/c_aslp_sw_h &
+            * (zeff(modulo(i,im)+1,j)-zeff(modulo(i-2,im)+1,j))/(2._wp*dxt(j))
+        enddo
       enddo
-    enddo
+    endif
+
+    ! transient-eddy vorticity forcing (l_aslp_sw_eddy): eddy vorticity flux along the zonal mean absolute
+    ! vorticity gradient with a diffusivity proportional to the azonal eddy kinetic energy,
+    !   v'zeta' = -c_aslp_sw_eddy*EKE'*q_y ,   F_e = -div(v'zeta') = (1/(a cos)) d/dphi [cos * c_aslp_sw_eddy*EKE' * q_y] .
+    ! The zonal mean EKE times the azonal vorticity gradient (a damping/anti-damping of the wave itself) is not included.
+    ! c_aslp_sw_eddy < 0 is an up-gradient flux, i.e. the transients reinforce the stationary waves, as diagnosed from the
+    ! ERA5 300 hPa eddy momentum fluxes (analysis/sw_rws_offline.jl).
+    if (l_aslp_sw_eddy) then
+      do j=1,jm
+        ekez = sum(eke(:,j))*aim
+        do i=1,im
+          flx_e(i,j) = cost(j)*c_aslp_sw_eddy*(eke(i,j)-ekez)*qy(j)
+        enddo
+      enddo
+      do j=2,jm-1
+        do i=1,im
+          frc(i,j,2) = (flx_e(i,j+1)-flx_e(i,j-1))/(phi(j+1)-phi(j-1)) / (r_earth*cost(j))
+        enddo
+      enddo
+    endif
 
     plan_r2c = fftw_plan_dft_r2c_1d(im, rowr, rowc, FFTW_ESTIMATE)
     plan_c2r = fftw_plan_dft_c2r_1d(im, rowc, rowr, FFTW_ESTIMATE)
 
-    do j=1,jm
-      rowr(:) = frc(:,j)
-      call fftw_execute_dft_r2c(plan_r2c, rowr, rowc)
-      frc_hat(:,j) = rowc(:)
+    do l=1,nf
+      if (.not.l_frc(l)) cycle
+      do j=1,jm
+        rowr(:) = frc(:,j,l)
+        call fftw_execute_dft_r2c(plan_r2c, rowr, rowc)
+        frc_hat(:,j,l) = rowc(:)
+      enddo
     enddo
 
-    psi_hat(:,:) = (0._dp,0._dp)
+    psi_hat(:,:,:) = (0._dp,0._dp)
     do n=1,nmax
       do j=1,jm
         ! Laplacian of wavenumber n, tridiagonal in latitude
@@ -709,21 +749,30 @@ contains
         au(j) = cmplx(ri, real(n,wp)*ue(j)/(r_earth*cost(j)), dp) * au(j)
         ad(j) = cmplx(ri, real(n,wp)*ue(j)/(r_earth*cost(j)), dp) * ad(j) &
           + cmplx(0._dp, real(n,wp)*qy(j)/(r_earth*cost(j)), dp)
-        rhs(j) = frc_hat(n+1,j)
       enddo
-      call tridiag_c(al, ad, au, rhs, x)
-      psi_hat(n+1,:) = x(:)
+      do l=1,nf
+        if (.not.l_frc(l)) cycle
+        rhs(:) = frc_hat(n+1,:,l)
+        call tridiag_c(al, ad, au, rhs, x)
+        psi_hat(n+1,:,l) = x(:)
+      enddo
     enddo
 
-    do j=1,jm
-      rowc(:) = psi_hat(:,j)
-      call fftw_execute_dft_c2r(plan_c2r, rowc, rowr)
-      if (abs(phi(j)).lt.c_aslp_sw_lateq*pi/180._wp) then
-        aslp_sw(:,j) = 0._wp
-      else
+    aslp_sw_topo(:,:) = 0._wp
+    aslp_sw_eddy(:,:) = 0._wp
+    do l=1,nf
+      if (.not.l_frc(l)) cycle
+      do j=1,jm
+        if (abs(phi(j)).lt.c_aslp_sw_lateq*pi/180._wp) cycle
+        rowc(:) = psi_hat(:,j,l)
+        call fftw_execute_dft_c2r(plan_c2r, rowc, rowr)
         ! f*psi/g is the height anomaly, aim the FFTW normalisation
-        aslp_sw(:,j) = c_aslp_sw_amp*rho_sw(j)*g * 2._wp*omega*sint(j)/g * rowr(:)*aim
-      endif
+        if (l.eq.1) then
+          aslp_sw_topo(:,j) = amp(l)*rho_sw(j)*g * 2._wp*omega*sint(j)/g * rowr(:)*aim
+        else
+          aslp_sw_eddy(:,j) = amp(l)*rho_sw(j)*g * 2._wp*omega*sint(j)/g * rowr(:)*aim
+        endif
+      enddo
     enddo
 
     call fftw_destroy_plan(plan_r2c)
@@ -770,7 +819,7 @@ contains
   !   Subroutine :  zslp
   !   Purpose    :  compute zonally averaged sea level pressure component
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine zslp(sin_cos_acbar, tsl, aslp, pzsa, fdydse, t3, q3, htrop, ttrop, efe, &
+  subroutine zslp(sin_cos_acbar, tsl, aslp, pzsa, rzs, fdydse, t3, q3, htrop, ttrop, efe, &
           ficz, mtz, slp, had_fi, had_width)
 
     implicit none
@@ -779,6 +828,7 @@ contains
     real(wp), intent(in ) :: tsl(:,:)
     real(wp), intent(in ) :: aslp(:,:)
     real(wp), intent(in ) :: pzsa(:,:)     !! relative surface pressure of the (smoothed) topography, exp(-zsa_smooth/hatm)
+    real(wp), intent(in ) :: rzs(:,:)      !! m/K, int_0^zsa_smooth dz/T of the column (vesta, previous step), mountain torque
     real(wp), intent(in ) :: fdydse(:,:)
     real(wp), intent(in ) :: t3(:,:,:)
     real(wp), intent(in ) :: q3(:,:,:)
@@ -788,7 +838,7 @@ contains
 
     real(wp), intent(out) :: ficz         !! ITCZ latitude of the cell geometry (radians)
     real(wp), intent(out) :: mtz(:)       !! zonal mean mountain torque [p_s dz_s/dx] on T-points (N/m2)
-    real(wp), intent(out) :: slp(:,:)
+    real(wp), intent(inout) :: slp(:,:)   !! in: previous step (surface pressure of the mountain torque)
     real(wp), intent(out) :: had_fi
     real(wp), intent(out) :: had_width
 
@@ -810,7 +860,7 @@ contains
     real(wp) :: fisu(jmc), fist(jm), vsz(jmc), tslz(jm), psz(jmc), acbarz(jm)
     real(wp) :: dsez(jm), fedz(jmc), aferz(jm)
     real(wp) :: mtu, sgnf
-    real(wp) :: mtz0(jm)
+    real(wp) :: mtz0(jm), psm(im), zsm(im)
     integer :: ks
 
 
@@ -1124,9 +1174,15 @@ contains
     ! of the zonal mean SLP.  Where the azonal SLP puts high pressure on the upstream flank of a mountain
     ! range (the LGM ice sheets, the Rockies), the lower branch is carried by the geostrophic flow against
     ! that pressure dipole instead: u3d's vgb over the layer mass above the terrain, whose zonal integral is
-    ! exactly [p_s dz_s/dx]/f.  The zonal part of the SLP drops out of the zonal integral, and with
-    ! p_s = slp*pzsa, z_s = -hatm*ln(pzsa),
-    !   [p_s dz_s/dx] = hatm*[pzsa d(aslp)/dx].
+    ! [p_s dz_s/dx]/f.
+    ! The surface wind of u3d is the sea level geostrophic wind plus the thermal wind integrated from sea level
+    ! through t3, i.e. the geostrophic wind of the surface pressure the model's own column implies,
+    !   p_s = slp*exp(-g/Rd*rzs),  rzs = int_0^zs dz/T  (vesta, t_prof incl. the below-ground column),
+    ! with zs = zsa_smooth = -hatm*ln(pzsa). The torque is evaluated directly with slp of the previous step (the
+    ! zonal mean SLP does not drop out: it multiplies the azonal variation of exp(-g/Rd*rzs)). The former
+    ! p_s = slp*pzsa, [p_s dz_s/dx] = hatm*[pzsa d(aslp)/dx], is the special case of an isothermal T0 column; it
+    ! made the torque depend on the below-ground column through aslp_temp (c_slp_1) and differed from this form
+    ! by up to 0.1 N/m2 (sign at Antarctica) over Antarctica, Greenland, Tibet and the Andes.
     ! The friction (Ekman) part of the branch is vsz - MT/(f*M_pbl), with M_pbl = (1-pbl)*amas the mass of
     ! the PBL that carries the zonal mean ageostrophic flux in u3d.  In the SLP increment below f cancels,
     ! so the torque term needs no regularisation at the equator.
@@ -1134,9 +1190,13 @@ contains
       mtz(j) = 0._wp
       if (j.gt.1 .and. j.lt.jm) then
         do i=1,im
-          mtz(j) = mtz(j) + pzsa(i,j)*(aslp(modulo(i,im)+1,j)-aslp(modulo(i-2,im)+1,j))/(2._wp*dxt(j))
+          psm(i) = slp(i,j)*exp(-g/Rd*rzs(i,j))
+          zsm(i) = -hatm*log(pzsa(i,j))
         enddo
-        mtz(j) = hatm*mtz(j)*aim
+        do i=1,im
+          mtz(j) = mtz(j) + psm(i)*(zsm(modulo(i,im)+1)-zsm(modulo(i-2,im)+1))/(2._wp*dxt(j))
+        enddo
+        mtz(j) = mtz(j)*aim
       endif
     enddo
     ! Meridional 1-2-1 smoothing (nsmooth_mtz passes; the pole rows stay zero). On the 5 deg grid single rows pick

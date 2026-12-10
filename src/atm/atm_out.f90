@@ -178,7 +178,7 @@ module atm_out
     real(wp), allocatable, dimension(:) :: vabz
     real(wp), allocatable, dimension(:) :: acbarz
     real(wp), allocatable, dimension(:) :: uz850
-    real(wp), allocatable, dimension(:,:) :: u3fz
+    real(wp), allocatable, dimension(:,:) :: u3z
     real(wp), allocatable, dimension(:) :: uz500
 
     real(wp), allocatable, dimension(:,:,:) :: zs
@@ -289,7 +289,8 @@ module atm_out
     real(wp), allocatable, dimension(:,:) :: atsli
     real(wp), allocatable, dimension(:,:) :: aslp
     real(wp), allocatable, dimension(:,:) :: aslp_temp
-    real(wp), allocatable, dimension(:,:) :: aslp_topo
+    real(wp), allocatable, dimension(:,:) :: aslp_sw_topo
+    real(wp), allocatable, dimension(:,:) :: aslp_sw_eddy
     real(wp), allocatable, dimension(:,:) :: us
     real(wp), allocatable, dimension(:,:) :: vs
     real(wp), allocatable, dimension(:,:) :: usk
@@ -320,6 +321,10 @@ module atm_out
     real(wp), allocatable, dimension(:,:,:) :: faxo
     real(wp), allocatable, dimension(:,:,:) :: fay
     real(wp), allocatable, dimension(:,:,:) :: fayo
+    real(wp), allocatable, dimension(:,:,:) :: fax_psi
+    real(wp), allocatable, dimension(:,:,:) :: fay_psi
+    real(wp), allocatable, dimension(:,:,:) :: fax_psi_topo
+    real(wp), allocatable, dimension(:,:,:) :: fay_psi_topo
     real(wp), allocatable, dimension(:,:) :: fac
     real(wp), allocatable, dimension(:,:) :: fac_topo
 
@@ -399,8 +404,8 @@ module atm_out
 
     real(wp), allocatable, dimension(:,:) :: tsl
 
-    real(wp), allocatable, dimension(:,:) :: eke
-    real(wp), allocatable, dimension(:,:) :: sam
+    real(wp), allocatable, dimension(:,:) :: eke_era_clim   ! prescribed ERA5 all-band 1000-200 hPa EKE climatology (eke_all_int_ag), m2/s2
+    real(wp), allocatable, dimension(:,:) :: eke          ! eddy kinetic energy (prognostic, comparable to the vertically averaged reanalysis EKE), m2/s2
     real(wp), allocatable, dimension(:,:) :: synprod
     real(wp), allocatable, dimension(:,:) :: synsur
     real(wp), allocatable, dimension(:,:) :: cdif     
@@ -461,7 +466,7 @@ contains
      allocate(ann_a%vabz(jmc))
      allocate(ann_a%acbarz(jm))
      allocate(ann_a%uz850(jm))
-     allocate(ann_a%u3fz(jm,km))
+     allocate(ann_a%u3z(jm,km))
      allocate(ann_a%uz500(jm))
 
      allocate(ann_a%zs(im,jm,nm))
@@ -569,7 +574,8 @@ contains
      allocate(ann_a%atsli(im,jm))
      allocate(ann_a%aslp(im,jm))
      allocate(ann_a%aslp_temp(im,jm))
-     allocate(ann_a%aslp_topo(im,jm))
+     allocate(ann_a%aslp_sw_topo(im,jm))
+     allocate(ann_a%aslp_sw_eddy(im,jm))
      allocate(ann_a%slp(im,jm))
      allocate(ann_a%slp1(im,jm))
      allocate(ann_a%us(im,jm))
@@ -603,6 +609,10 @@ contains
        allocate(ann_a%faxo(imc,jm,km))
        allocate(ann_a%fay(im,jmc,km))
        allocate(ann_a%fayo(im,jmc,km))
+       allocate(ann_a%fax_psi(imc,jm,km))
+       allocate(ann_a%fay_psi(im,jmc,km))
+       allocate(ann_a%fax_psi_topo(imc,jm,km))
+       allocate(ann_a%fay_psi_topo(im,jmc,km))
        allocate(ann_a%fac(im,jm))
        allocate(ann_a%fac_topo(im,jm))
      endif
@@ -683,8 +693,8 @@ contains
 
      allocate(ann_a%tsl(im,jm))
 
+     allocate(ann_a%eke_era_clim(im,jm))
      allocate(ann_a%eke(im,jm))
-     allocate(ann_a%sam(im,jm))
      allocate(ann_a%synprod(im,jm))
      allocate(ann_a%synsur(im,jm))
      allocate(ann_a%cdif(im,jm) )    
@@ -704,7 +714,7 @@ contains
      allocate(mon_a(k)%vabz(jmc))
      allocate(mon_a(k)%acbarz(jm))
      allocate(mon_a(k)%uz850(jm))
-     allocate(mon_a(k)%u3fz(jm,km))
+     allocate(mon_a(k)%u3z(jm,km))
      allocate(mon_a(k)%uz500(jm))
      allocate(mon_a(k)%tam(im,jm))  
      allocate(mon_a(k)%qam(im,jm))  
@@ -801,7 +811,8 @@ contains
      allocate(mon_a(k)%atsli(im,jm))
      allocate(mon_a(k)%aslp(im,jm))
      allocate(mon_a(k)%aslp_temp(im,jm))
-     allocate(mon_a(k)%aslp_topo(im,jm))
+     allocate(mon_a(k)%aslp_sw_topo(im,jm))
+     allocate(mon_a(k)%aslp_sw_eddy(im,jm))
      allocate(mon_a(k)%slp(im,jm))
      allocate(mon_a(k)%slp1(im,jm))
      allocate(mon_a(k)%us(im,jm))
@@ -835,6 +846,10 @@ contains
        allocate(mon_a(k)%faxo(imc,jm,km))
        allocate(mon_a(k)%fay(im,jmc,km))
        allocate(mon_a(k)%fayo(im,jmc,km))
+       allocate(mon_a(k)%fax_psi(imc,jm,km))
+       allocate(mon_a(k)%fay_psi(im,jmc,km))
+       allocate(mon_a(k)%fax_psi_topo(imc,jm,km))
+       allocate(mon_a(k)%fay_psi_topo(im,jmc,km))
        allocate(mon_a(k)%fac(im,jm))
        allocate(mon_a(k)%fac_topo(im,jm))
      endif
@@ -915,8 +930,8 @@ contains
 
      allocate(mon_a(k)%tsl(im,jm))
 
+     allocate(mon_a(k)%eke_era_clim(im,jm))
      allocate(mon_a(k)%eke(im,jm))
-     allocate(mon_a(k)%sam(im,jm))
      allocate(mon_a(k)%synprod(im,jm))
      allocate(mon_a(k)%synsur(im,jm))
      allocate(mon_a(k)%cdif(im,jm) )    
@@ -961,15 +976,17 @@ contains
 
     type(atm_class), intent(in) :: atm
 
-    integer :: i, j, m, k, y, ind, imi, jmi, ipl, jpl
+    integer :: i, j, m, k, n, y, ind, imi, jmi, ipl, jpl
     character (len=256) :: fnm
     real(wp) :: mon_avg, ann_avg, jja_avg, favg, favgl, favg6090, fcum, xsum, lsqr, esqr6090
     real(wp) :: t, rh, t_p0, dz_slp
     real(wp) :: faxmasi, faymasi
     real(wp) :: tup
     real(wp) :: ps, slp
+    real(wp) :: zint, tstar, t0_ec, alph_ec, beta_ec, phis
     real(wp) :: ctt
     real(wp) :: convd
+    real(wp) :: dconv
 
     real(wp) :: fayg(jmc)
     real(wp) :: faydseg(jmc)
@@ -1510,7 +1527,7 @@ contains
           mon_a(m)%vabz        = 0. 
           mon_a(m)%acbarz      = 0. 
           mon_a(m)%uz850       = 0. 
-          mon_a(m)%u3fz        = 0. 
+          mon_a(m)%u3z        = 0. 
           mon_a(m)%uz500       = 0. 
           mon_a(m)%tam         = 0. 
           mon_a(m)%qam         = 0. 
@@ -1588,7 +1605,8 @@ contains
           mon_a(m)%atsli       = 0. 
           mon_a(m)%aslp        = 0. 
           mon_a(m)%aslp_temp   = 0. 
-          mon_a(m)%aslp_topo   = 0. 
+          mon_a(m)%aslp_sw_topo   = 0. 
+          mon_a(m)%aslp_sw_eddy   = 0. 
           mon_a(m)%slp         = 0. 
           mon_a(m)%slp1        = 0. 
           mon_a(m)%us         = 0. 
@@ -1619,6 +1637,10 @@ contains
             mon_a(m)%faxo       = 0. 
             mon_a(m)%fay        = 0. 
             mon_a(m)%fayo       = 0. 
+            mon_a(m)%fax_psi = 0. 
+            mon_a(m)%fay_psi = 0. 
+            mon_a(m)%fax_psi_topo = 0. 
+            mon_a(m)%fay_psi_topo = 0. 
             mon_a(m)%fac        = 0. 
             mon_a(m)%fac_topo   = 0. 
           endif
@@ -1694,8 +1716,8 @@ contains
           mon_a(m)%lwr_cre_sur = 0. 
           mon_a(m)%aplan       = 0. 
           mon_a(m)%tsl         = 0. 
+          mon_a(m)%eke_era_clim         = 0. 
           mon_a(m)%eke         = 0. 
-          mon_a(m)%sam         = 0. 
           mon_a(m)%synprod     = 0. 
           mon_a(m)%synsur      = 0. 
           mon_a(m)%cdif        = 0. 
@@ -1724,13 +1746,13 @@ contains
       mon_a(mon)%ptrop       = mon_a(mon)%ptrop       + mon_avg * atm%ptrop
       mon_a(mon)%tslz        = mon_a(mon)%tslz        + mon_avg * sum(atm%tsl,1)/im
       mon_a(mon)%tlayz       = mon_a(mon)%tlayz       + mon_avg * sum(atm%tlay,1)/im
-      mon_a(mon)%ekez        = mon_a(mon)%ekez        + mon_avg * sum(atm%sam,1)/im
+      mon_a(mon)%ekez        = mon_a(mon)%ekez        + mon_avg * sum(atm%eke,1)/im
       mon_a(mon)%slpz        = mon_a(mon)%slpz        + mon_avg * sum(atm%slp,1)/im
       mon_a(mon)%mtz         = mon_a(mon)%mtz         + mon_avg * atm%mtz
       mon_a(mon)%vabz        = mon_a(mon)%vabz        + mon_avg * sum(atm%vab,1)/im
       mon_a(mon)%acbarz      = mon_a(mon)%acbarz      + mon_avg * sum(atm%acbar,1)/im
       mon_a(mon)%uz850       = mon_a(mon)%uz850       + mon_avg * sum(atm%u3(:,:,k850),1)/im
-      mon_a(mon)%u3fz        = mon_a(mon)%u3fz        + mon_avg * sum(atm%u3f,1)/im
+      mon_a(mon)%u3z        = mon_a(mon)%u3z        + mon_avg * sum(atm%u3,1)/im
       mon_a(mon)%uz500       = mon_a(mon)%uz500       + mon_avg * sum(atm%u3(:,:,k500),1)/im
       mon_a(mon)%tam         = mon_a(mon)%tam         + mon_avg * atm%tam
       mon_a(mon)%qam         = mon_a(mon)%qam         + mon_avg * atm%qam
@@ -1792,7 +1814,7 @@ contains
       mon_a(mon)%sha         = mon_a(mon)%sha         + mon_avg * atm%sha
       mon_a(mon)%lha         = mon_a(mon)%lha         + mon_avg * atm%lha
       mon_a(mon)%evpa        = mon_a(mon)%evpa        + mon_avg * atm%evpa*sec_day
-      mon_a(mon)%Ri          = mon_a(mon)%Ri          + mon_avg * (g*z_sfl*(1._wp-atm%tskina/atm%tam)/(sqrt(atm%ugb**2+atm%vgb**2+(c_syn_6*sqrt(atm%sam))**2)))
+      mon_a(mon)%Ri          = mon_a(mon)%Ri          + mon_avg * (g*z_sfl*(1._wp-atm%tskina/atm%tam)/(sqrt(atm%ugb**2+atm%vgb**2+(c_syn_6*sqrt(atm%eke))**2)))
       mon_a(mon)%acbar       = mon_a(mon)%acbar       + mon_avg * atm%acbar
       mon_a(mon)%epsa        = mon_a(mon)%epsa        + mon_avg * sum(atm%epsa*atm%frst,3)
       mon_a(mon)%tlay       = mon_a(mon)%tlay       + mon_avg * atm%tlay
@@ -1807,7 +1829,8 @@ contains
       enddo
       mon_a(mon)%aslp        = mon_a(mon)%aslp        + mon_avg * atm%aslp
       mon_a(mon)%aslp_temp   = mon_a(mon)%aslp_temp   + mon_avg * atm%aslp_temp
-      mon_a(mon)%aslp_topo   = mon_a(mon)%aslp_topo   + mon_avg * atm%aslp_topo
+      mon_a(mon)%aslp_sw_topo   = mon_a(mon)%aslp_sw_topo   + mon_avg * atm%aslp_sw_topo
+      mon_a(mon)%aslp_sw_eddy   = mon_a(mon)%aslp_sw_eddy   + mon_avg * atm%aslp_sw_eddy
       mon_a(mon)%slp         = mon_a(mon)%slp         + mon_avg * atm%slp
       mon_a(mon)%us         = mon_a(mon)%us         + mon_avg * sum(atm%us*atm%frst,3)
       mon_a(mon)%vs         = mon_a(mon)%vs         + mon_avg * sum(atm%vs*atm%frst,3)
@@ -1837,13 +1860,16 @@ contains
         mon_a(mon)%faxo       = mon_a(mon)%faxo       + mon_avg * atm%faxo
         mon_a(mon)%fay        = mon_a(mon)%fay        + mon_avg * atm%fay
         mon_a(mon)%fayo       = mon_a(mon)%fayo       + mon_avg * atm%fayo
+        mon_a(mon)%fax_psi = mon_a(mon)%fax_psi + mon_avg * atm%fax_psi
+        mon_a(mon)%fay_psi = mon_a(mon)%fay_psi + mon_avg * atm%fay_psi
+        mon_a(mon)%fax_psi_topo = mon_a(mon)%fax_psi_topo + mon_avg * atm%fax_psi_topo
+        mon_a(mon)%fay_psi_topo = mon_a(mon)%fay_psi_topo + mon_avg * atm%fay_psi_topo
         mon_a(mon)%fac        = mon_a(mon)%fac        + mon_avg * atm%fac
         mon_a(mon)%fac_topo   = mon_a(mon)%fac_topo   + mon_avg * atm%fac_topo
       endif
       mon_a(mon)%diffx       = mon_a(mon)%diffx       + mon_avg * atm%diffx
       mon_a(mon)%diffy       = mon_a(mon)%diffy       + mon_avg * atm%diffy
       mon_a(mon)%wsyn        = mon_a(mon)%wsyn        + mon_avg * atm%wsyn
-      mon_a(mon)%convdse     = mon_a(mon)%convdse     + mon_avg * atm%convdse
       mon_a(mon)%convwtr     = mon_a(mon)%convwtr     + mon_avg * atm%convwtr*sec_day
       mon_a(mon)%hdust        = mon_a(mon)%hdust        + mon_avg * atm%hdust
       mon_a(mon)%dust_load    = mon_a(mon)%dust_load    + mon_avg * atm%dust_load   
@@ -1867,12 +1893,42 @@ contains
           jmi=max(1,j-1)
           jpl=min(jm,j+1)
 
-          ! derive sea level pressure to be compared to other models, using constant lapse rate of 6.5 K/km
-          ! compute surface pressure from sea level pressure using actual lapse rate
-          ps = atm%slp(i,j)*(1.+atm%gamb(i,j)*atm%zsa(i,j)/(atm%tam(i,j)-atm%gamb(i,j)*atm%zsa(i,j)))**(-g/(Rd*atm%gamb(i,j)))
-          ! reduce pressure to sea level using constant lapse rate of 6.5 K/km
-          ! https://www.wmo.int/pages/prog/www/IMOP/meetings/SI/ET-Stand-1/Doc-10_Pressure-red.pdf
-          slp = ps*(1.+6.5e-3*atm%zsa(i,j)/(atm%tam(i,j)-6.5e-3*atm%zsa(i,j)))**(g/(Rd*6.5e-3))
+          ! Sea level pressure diagnosed as in ECMWF/ERA (and CAM, cpslec), comparable one to one with ERA msl.
+          ! 1. Surface pressure implied by the model's sea level pressure and its own below-ground temperature
+          !    column below ground (the one that enters tlay -> aslp_temp and t3 -> thermal wind):
+          !    ln(slp/ps) = g/Rd * int_0^zsa dz/T(z), T = t_prof below ground, midpoint rule.
+          ! 2. ECMWF reduction of ps to sea level from the near-surface air temperature only (Trenberth, Berry
+          !    and Buja 1993, NCAR/TN-396; NCL vintp2p_ecmwf, geopotential branch, solved for z = 0):
+          !    T* = t2a, T0 = T* + 6.5e-3*zsa, alph = 6.5e-3*Rd/g,
+          !    T* <= 290.5 and T0 > 290.5: alph = Rd*(290.5-T*)/phis (sea level temperature capped at 290.5 K),
+          !    T* >  290.5 and T0 > 290.5: alph = 0, T* = (290.5+T*)/2 (isothermal below ground),
+          !    T* < 255: T* = (T*+255)/2 (after alph),
+          !    beta = phis/(Rd*T*), slp1 = ps*exp(beta*(1 - alph*beta/2 + (alph*beta)**2/3)).
+          ! Over the ocean (zsa = 0) slp1 = slp.
+          zint = 0._wp
+          do n=1,20
+            zint = zint + max(atm%zsa(i,j),0._wp)/20._wp / t_prof(atm%zsa(i,j), (real(n,wp)-0.5_wp)*max(atm%zsa(i,j),0._wp)/20._wp, &
+              atm%tam(i,j), atm%gams(i,j), atm%gamb(i,j), atm%gamt(i,j), atm%htrop(i,j), 1)
+          enddo
+          ps = atm%slp(i,j)*exp(-g/Rd*zint)
+          phis = g*max(atm%zsa(i,j),0._wp)
+          if (phis.lt.1.e-3_wp) then
+            slp = ps
+          else
+            tstar = atm%t2a(i,j)
+            t0_ec = tstar + 6.5e-3_wp*phis/g
+            if (tstar.le.290.5_wp .and. t0_ec.gt.290.5_wp) then
+              alph_ec = Rd/phis*(290.5_wp-tstar)
+            else if (tstar.gt.290.5_wp .and. t0_ec.gt.290.5_wp) then
+              alph_ec = 0._wp
+              tstar = 0.5_wp*(290.5_wp+tstar)
+            else
+              alph_ec = 6.5e-3_wp*Rd/g
+            endif
+            if (tstar.lt.255._wp) tstar = 0.5_wp*(tstar+255._wp)
+            beta_ec = phis/(Rd*tstar)
+            slp = ps*exp(beta_ec*(1._wp - 0.5_wp*alph_ec*beta_ec + (alph_ec*beta_ec)**2/3._wp))
+          endif
           mon_a(mon)%slp1(i,j) = mon_a(mon)%slp1(i,j) + mon_avg * slp 
 
           ! surface humidity gradient
@@ -1883,18 +1939,22 @@ contains
 
       do j=1,jm
         do i=1,im
-          ! heat+geopotential energy convergence from advection only
-          mon_a(mon)%convadse(i,j) = mon_a(mon)%convadse(i,j) &
-            + (atm%faxdse(i,j)-atm%faxdse(i+1,j) + atm%faydse(i,j+1)-atm%faydse(i,j))/sqr(i,j)*cp*mon_avg  ! K * kg/s / m2 * J/kg/K = W/m2
-          ! heat + geopotential energy convergence from diffusion only
-          mon_a(mon)%convddse(i,j) = mon_a(mon)%convddse(i,j) &
-            + (atm%fdxdse(i,j)-atm%fdxdse(i+1,j) + atm%fdydse(i,j+1)-atm%fdydse(i,j))/sqr(i,j)*cp*mon_avg
-          ! moisture convergence from advection only
-          mon_a(mon)%convawtr(i,j) = mon_a(mon)%convawtr(i,j) &
-            + (atm%faxwtr(i,j)-atm%faxwtr(i+1,j) + atm%faywtr(i,j+1)-atm%faywtr(i,j))/sqr(i,j)*sec_day*mon_avg  ! kg/s / m2 *s/day = kg/m2/day
-          ! moisture convergence from diffusion only
-          mon_a(mon)%convdwtr(i,j) = mon_a(mon)%convdwtr(i,j) &
-            + (atm%fdxwtr(i,j)-atm%fdxwtr(i+1,j) + atm%fdywtr(i,j+1)-atm%fdywtr(i,j))/sqr(i,j)*sec_day*mon_avg
+          ! The split is the one the model applies, so that convadse + convddse = convdse and
+          ! convawtr + convdwtr = convwtr exactly:
+          ! - advective parts: atm%convdse / atm%convwtr_adv after the convergence filters (polar
+          !   Fourier taper, Shapiro, water limiter), i.e. what enters deba and the precipitation;
+          !   the raw flux divergence of faxdse/faydse differs from it on the polar rows
+          ! - diffusive parts: the realized fluxes of the implicit diffusion (diffuse_impl), which
+          !   act on tam directly; for water the realized wcon increment (also polar filtered).
+          ! On the polar rows the two DSE parts are each several hundred W/m2 and cancel cell by
+          ! cell (the implicit diffusion flattens what the advection piles up in the narrow cells),
+          ! so only their sum, convdse, is the column heating.
+          dconv = (atm%fdxdse(i,j)-atm%fdxdse(i+1,j) + atm%fdydse(i,j+1)-atm%fdydse(i,j))/sqr(i,j)*cp  ! K * kg/s / m2 * J/kg/K = W/m2
+          mon_a(mon)%convadse(i,j) = mon_a(mon)%convadse(i,j) + mon_avg*atm%convdse(i,j)
+          mon_a(mon)%convddse(i,j) = mon_a(mon)%convddse(i,j) + mon_avg*dconv
+          mon_a(mon)%convdse(i,j)  = mon_a(mon)%convdse(i,j)  + mon_avg*(atm%convdse(i,j)+dconv)
+          mon_a(mon)%convawtr(i,j) = mon_a(mon)%convawtr(i,j) + mon_avg*atm%convwtr_adv(i,j)*sec_day  ! kg/m2/day
+          mon_a(mon)%convdwtr(i,j) = mon_a(mon)%convdwtr(i,j) + mon_avg*atm%convwtr_dif(i,j)*sec_day
         enddo
       enddo
 
@@ -2067,8 +2127,8 @@ contains
       mon_a(mon)%swr_cre_sur = mon_a(mon)%swr_cre_sur + mon_avg * sum((atm%fswr_sur_cld-atm%fswr_sur_cs)*atm%frst,3)
       mon_a(mon)%lwr_cre_sur = mon_a(mon)%lwr_cre_sur + mon_avg * sum(((atm%flwr_dw_sur_cld-atm%flwr_up_sur)-(atm%flwr_dw_sur_cs-atm%flwr_up_sur))*atm%frst,3) 
       mon_a(mon)%tsl         = mon_a(mon)%tsl         + mon_avg * atm%tsl
+      mon_a(mon)%eke_era_clim         = mon_a(mon)%eke_era_clim         + mon_avg * atm%eke_era_clim
       mon_a(mon)%eke         = mon_a(mon)%eke         + mon_avg * atm%eke
-      mon_a(mon)%sam         = mon_a(mon)%sam         + mon_avg * atm%sam
       mon_a(mon)%synprod     = mon_a(mon)%synprod     + mon_avg * atm%synprod
       mon_a(mon)%synsur      = mon_a(mon)%synsur      + mon_avg * sum(atm%synsur*atm%frst,3)
       mon_a(mon)%cdif        = mon_a(mon)%cdif        + mon_avg * atm%cdif           
@@ -2241,9 +2301,12 @@ contains
         day_a(doy)%u3     = atm%u3
         day_a(doy)%v3     = atm%v3
         day_a(doy)%w3     = atm%w3
-        day_a(doy)%convdse = atm%convdse
+        ! total (advective after the filters + realized implicit diffusion), as in the monthly output
+        ! (whole-array assignment: the day_a fields are allocated on first assignment)
+        day_a(doy)%convdse = atm%convdse &
+          + (atm%fdxdse(1:im,1:jm)-atm%fdxdse(2:im+1,1:jm) + atm%fdydse(1:im,2:jm+1)-atm%fdydse(1:im,1:jm))/sqr*cp
         day_a(doy)%convwtr = atm%convwtr*sec_day
-        day_a(doy)%sam     = atm%sam
+        day_a(doy)%eke     = atm%eke
         day_a(doy)%gams    = atm%gams
         day_a(doy)%gamb    = atm%gamb
         day_a(doy)%gamt    = atm%gamt
@@ -2618,8 +2681,8 @@ contains
       start=[1,ndat,nout],count=[jm,1,1],long_name="zonal mean cross-isobar angle",units="rad",ncid=ncid)
     call nc_write(fnm,"uz850      ", sngl(vars%uz850      (jm:1:-1)), dims=["lat ","mon ","time"], &
       start=[1,ndat,nout],count=[jm,1,1],long_name="zonal mean 850 hPa zonal wind",units="m/s",ncid=ncid)
-    call nc_write(fnm,"u3fz       ", sngl(vars%u3fz       (jm:1:-1,:)), dims=["lat ","plev","mon ","time"], &
-      start=[1,1,ndat,nout],count=[jm,km,1,1],long_name="zonal mean zonal wind with undamped thermal wind",units="m/s",ncid=ncid)
+    call nc_write(fnm,"u3z        ", sngl(vars%u3z       (jm:1:-1,:)), dims=["lat ","plev","mon ","time"], &
+      start=[1,1,ndat,nout],count=[jm,km,1,1],long_name="zonal mean zonal wind",units="m/s",ncid=ncid)
     call nc_write(fnm,"uz500      ", sngl(vars%uz500      (jm:1:-1)), dims=["lat ","mon ","time"], &
       start=[1,ndat,nout],count=[jm,1,1],long_name="zonal mean 500 hPa zonal wind",units="m/s",ncid=ncid)
 
@@ -2771,17 +2834,17 @@ contains
       start=[1,1,1,ndat,nout],count=[im,jm,kmc,1,1],long_name="3D atmospheric density",units="kg/m3",ncid=ncid)
 
     call nc_write(fnm,"convdse    ", sngl(vars%convdse    (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence",units="W/m2",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence (convadse+convddse)",units="W/m2",ncid=ncid)
     call nc_write(fnm,"convadse   ", sngl(vars%convadse   (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence by mean circulation",units="W/m2",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence by advection, as applied (after the convergence filters)",units="W/m2",ncid=ncid)
     call nc_write(fnm,"convddse   ", sngl(vars%convddse   (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence by synoptic eddies",units="",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence by the macro-diffusion (synoptic eddies)",units="W/m2",ncid=ncid)
     call nc_write(fnm,"convwtr    ", sngl(vars%convwtr    (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated moisture convergence",units="kg/m2/day",ncid=ncid)
     call nc_write(fnm,"convawtr   ", sngl(vars%convawtr   (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated moisture convergence by mean circulation",units="kg/m2/day",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated moisture convergence by advection, as applied (after the convergence filters)",units="kg/m2/day",ncid=ncid)
     call nc_write(fnm,"convdwtr   ", sngl(vars%convdwtr   (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated moisture convergence by synotic eddies",units="kg/m2/s",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated moisture convergence by the macro-diffusion (synoptic eddies)",units="kg/m2/day",ncid=ncid)
 
     call nc_write(fnm,"ra2a       ", sngl(vars%ra2a       (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="grid-cell average surface air density",units="kg/m3",ncid=ncid)
@@ -2812,13 +2875,15 @@ contains
     call nc_write(fnm,"aslp       ", sngl(vars%aslp       (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="azonal sea level pressure",units="Pa",ncid=ncid)
     call nc_write(fnm,"aslp_temp  ", sngl(vars%aslp_temp  (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="azonal sea level pressure from azonal temperature",units="Pa",ncid=ncid)
-    call nc_write(fnm,"aslp_topo  ", sngl(vars%aslp_topo  (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="azonal sea level pressure from topographic stationary waves",units="Pa",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="azonal sea level pressure from the azonal temperature (thermal part, before tapers, filter and relaxation)",units="Pa",ncid=ncid)
+    call nc_write(fnm,"aslp_sw_topo", sngl(vars%aslp_sw_topo(:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="azonal sea level pressure from the topographically forced stationary waves (before tapers, filter and relaxation)",units="Pa",ncid=ncid)
+    call nc_write(fnm,"aslp_sw_eddy", sngl(vars%aslp_sw_eddy(:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="azonal sea level pressure from the transient-eddy forced stationary waves (before tapers, filter and relaxation)",units="Pa",ncid=ncid)
     call nc_write(fnm,"slp        ", sngl(vars%slp        (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="sea level pressure",units="Pa",ncid=ncid)
     call nc_write(fnm,"slp1       ", sngl(vars%slp1       (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="sea level pressure derived using constant 6.5 K/km lapse rate",units="Pa",ncid=ncid)
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="sea level pressure diagnosed as in ECMWF/ERA (surface pressure from slp and the model column, reduced with the ECMWF T* scheme)",units="Pa",ncid=ncid)
     call nc_write(fnm,"us        ", sngl(vars%us        (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="zonal 10m wind",units="m/s",ncid=ncid)
     call nc_write(fnm,"vs        ", sngl(vars%vs        (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
@@ -2903,9 +2968,9 @@ contains
     call nc_write(fnm,"alb_sur_cld", sngl(vars%alb_sur_cld(:,jm:1:-1) ), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="cloudy-sky surface albedo",units="1",ncid=ncid)
 
-    call nc_write(fnm,"eke2_6        ", sngl(vars%eke        (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
-      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="eddy kinetic energy",units="m2/s2",ncid=ncid)
-    call nc_write(fnm,"eke        ", sngl(vars%sam        (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
+    call nc_write(fnm,"eke_era    ", sngl(vars%eke_era_clim (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
+      start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="prescribed ERA5 all-band 1000-200 hPa eddy kinetic energy (i_aslp_sw_eke=2)",units="m2/s2",ncid=ncid)
+    call nc_write(fnm,"eke        ", sngl(vars%eke        (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="eddy kinetic energy",units="m2/s2",ncid=ncid)
     call nc_write(fnm,"ekeprod    ", sngl(vars%synprod    (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="production of eddy kinetic energy",units="",ncid=ncid)
@@ -3028,6 +3093,14 @@ contains
       start=[1,1,1,ndat,nout],count=[im,jmc,km,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"fayo      ", sngl(vars%fayo      (:,jmc:1:-1,:)), dims=["lon ","latv","play","mon ","time"], &
       start=[1,1,1,ndat,nout],count=[im,jmc,km,1,1],long_name="",units="",ncid=ncid)
+    call nc_write(fnm,"fax_psi", sngl(vars%fax_psi(:,jm:1:-1,:)), dims=["lonu","lat ","play","mon ","time"], &
+      start=[1,1,1,ndat,nout],count=[imc,jm,km,1,1],long_name="zonal mass flux of the column mass correction grad(psi), per layer, included in fax",units="kg/s",ncid=ncid)
+    call nc_write(fnm,"fay_psi", sngl(vars%fay_psi(:,jmc:1:-1,:)), dims=["lon ","latv","play","mon ","time"], &
+      start=[1,1,1,ndat,nout],count=[im,jmc,km,1,1],long_name="meridional mass flux of the column mass correction grad(psi), per layer, included in fay",units="kg/s",ncid=ncid)
+    call nc_write(fnm,"fax_psi_topo", sngl(vars%fax_psi_topo(:,jm:1:-1,:)), dims=["lonu","lat ","play","mon ","time"], &
+      start=[1,1,1,ndat,nout],count=[imc,jm,km,1,1],long_name="zonal mass flux of the topographic column mass correction grad(psi_topo), per layer, included in fax; zero unless i_mass_com=1",units="kg/s",ncid=ncid)
+    call nc_write(fnm,"fay_psi_topo", sngl(vars%fay_psi_topo(:,jmc:1:-1,:)), dims=["lon ","latv","play","mon ","time"], &
+      start=[1,1,1,ndat,nout],count=[im,jmc,km,1,1],long_name="meridional mass flux of the topographic column mass correction grad(psi_topo), per layer, included in fay; zero unless i_mass_com=1",units="kg/s",ncid=ncid)
     call nc_write(fnm,"fac       ", sngl(vars%fac       (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
       start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"fac_topo  ", sngl(vars%fac_topo  (:,jm:1:-1)), dims=["lon ","lat ","mon ","time"], &
@@ -3140,7 +3213,7 @@ contains
     call nc_write(fnm,"hrm        ", sngl(vars%hrm       (:,jm:1:-1) ), dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"prc        ", sngl(vars%prc       (:,jm:1:-1) ), dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"wind       ", sngl(vars%wind      (:,jm:1:-1) ), dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
-    call nc_write(fnm,"convdse    ", sngl(vars%convdse   (:,jm:1:-1)),  dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
+    call nc_write(fnm,"convdse    ", sngl(vars%convdse   (:,jm:1:-1)),  dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="column integrated dry static energy convergence (advective + diffusive)",units="W/m2",ncid=ncid)
     call nc_write(fnm,"convwtr    ", sngl(vars%convwtr   (:,jm:1:-1)),  dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"slp        ", sngl(vars%slp       (:,jm:1:-1)),  dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"us         ", sngl(vars%us        (:,jm:1:-1)),  dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
@@ -3149,7 +3222,7 @@ contains
     call nc_write(fnm,"vgb        ", sngl(vars%vgb       (:,jm:1:-1)),  dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"uab        ", sngl(vars%uab       (:,jm:1:-1)),  dims=["lonu","lat ","doy ","time"],start=[1,1,ndat,nout],count=[imc,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"vab        ", sngl(vars%vab       (:,jmc:1:-1)), dims=["lon ","latv","doy ","time"],start=[1,1,ndat,nout],count=[im,jmc,1,1],long_name="",units="",ncid=ncid)
-    call nc_write(fnm,"sam        ", sngl(vars%sam        (:,jm:1:-1)), dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
+    call nc_write(fnm,"eke        ", sngl(vars%eke        (:,jm:1:-1)), dims=["lon ","lat ","doy ","time"],start=[1,1,ndat,nout],count=[im,jm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"flwr_dw_sur            ", sngl(vars%flwr_dw_sur            (:,jm:1:-1,:)), dims=["lon ","lat ","st  ","doy ","time"],start=[1,1,1,ndat,nout],count=[im,jm,nm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"flwr_dw_sur_cs         ", sngl(vars%flwr_dw_sur_cs         (:,jm:1:-1,:)), dims=["lon ","lat ","st  ","doy ","time"],start=[1,1,1,ndat,nout],count=[im,jm,nm,1,1],long_name="",units="",ncid=ncid)
     call nc_write(fnm,"flwr_dw_sur_cld        ", sngl(vars%flwr_dw_sur_cld        (:,jm:1:-1,:)), dims=["lon ","lat ","st  ","doy ","time"],start=[1,1,1,ndat,nout],count=[im,jm,nm,1,1],long_name="",units="",ncid=ncid)
@@ -3196,7 +3269,7 @@ contains
     ave%vabz        = 0._wp
     ave%acbarz      = 0._wp
     ave%uz850       = 0._wp
-    ave%u3fz        = 0._wp
+    ave%u3z        = 0._wp
     ave%uz500       = 0._wp
     ave%tam         = 0._wp
     ave%qam         = 0._wp
@@ -3274,7 +3347,8 @@ contains
     ave%atsli         = 0._wp
     ave%aslp        = 0._wp
     ave%aslp_temp   = 0._wp
-    ave%aslp_topo   = 0._wp
+    ave%aslp_sw_topo   = 0._wp
+    ave%aslp_sw_eddy   = 0._wp
     ave%slp         = 0._wp
     ave%slp1        = 0._wp
     ave%us         = 0._wp
@@ -3305,6 +3379,10 @@ contains
       ave%faxo       = 0._wp
       ave%fay        = 0._wp
       ave%fayo       = 0._wp
+      ave%fax_psi = 0._wp
+      ave%fay_psi = 0._wp
+      ave%fax_psi_topo = 0._wp
+      ave%fay_psi_topo = 0._wp
       ave%fac        = 0._wp
       ave%fac_topo   = 0._wp
     endif
@@ -3381,8 +3459,8 @@ contains
     ave%lwr_cre_sur = 0._wp
     ave%aplan       = 0._wp
     ave%tsl         = 0._wp
-    ave%sam         = 0._wp
     ave%eke         = 0._wp
+    ave%eke_era_clim         = 0._wp
     ave%synprod     = 0._wp
     ave%synsur      = 0._wp
     ave%cdif        = 0._wp
@@ -3416,7 +3494,7 @@ contains
        ave%vabz        = ave%vabz        + d(k)%vabz        / div
        ave%acbarz      = ave%acbarz      + d(k)%acbarz      / div
        ave%uz850       = ave%uz850       + d(k)%uz850       / div
-       ave%u3fz        = ave%u3fz        + d(k)%u3fz        / div
+       ave%u3z        = ave%u3z        + d(k)%u3z        / div
        ave%uz500       = ave%uz500       + d(k)%uz500       / div
        ave%tam         = ave%tam         + d(k)%tam         / div
        ave%qam         = ave%qam         + d(k)%qam         / div
@@ -3496,7 +3574,8 @@ contains
        ave%atsli        = ave%atsli        + d(k)%atsli        / div
        ave%aslp        = ave%aslp        + d(k)%aslp        / div
        ave%aslp_temp   = ave%aslp_temp   + d(k)%aslp_temp   / div
-       ave%aslp_topo   = ave%aslp_topo   + d(k)%aslp_topo   / div
+       ave%aslp_sw_topo   = ave%aslp_sw_topo   + d(k)%aslp_sw_topo   / div
+       ave%aslp_sw_eddy   = ave%aslp_sw_eddy   + d(k)%aslp_sw_eddy   / div
        ave%us         = ave%us         + d(k)%us         / div
        ave%vs         = ave%vs         + d(k)%vs         / div
        ave%usk        = ave%usk        + d(k)%usk        / div
@@ -3525,6 +3604,10 @@ contains
          ave%faxo       = ave%faxo       + d(k)%faxo       / div
          ave%fay        = ave%fay        + d(k)%fay        / div
          ave%fayo       = ave%fayo       + d(k)%fayo       / div
+         ave%fax_psi = ave%fax_psi + d(k)%fax_psi / div
+         ave%fay_psi = ave%fay_psi + d(k)%fay_psi / div
+         ave%fax_psi_topo = ave%fax_psi_topo + d(k)%fax_psi_topo / div
+         ave%fay_psi_topo = ave%fay_psi_topo + d(k)%fay_psi_topo / div
          ave%fac        = ave%fac        + d(k)%fac        / div
          ave%fac_topo   = ave%fac_topo   + d(k)%fac_topo   / div
        endif
@@ -3601,8 +3684,8 @@ contains
        ave%lwr_cre_sur = ave%lwr_cre_sur + d(k)%lwr_cre_sur / div
        ave%aplan       = ave%aplan       + d(k)%aplan       / div
        ave%tsl         = ave%tsl         + d(k)%tsl         / div
+       ave%eke_era_clim         = ave%eke_era_clim         + d(k)%eke_era_clim         / div
        ave%eke         = ave%eke         + d(k)%eke         / div
-       ave%sam         = ave%sam         + d(k)%sam         / div
        ave%synprod     = ave%synprod     + d(k)%synprod     / div
        ave%synsur      = ave%synsur      + d(k)%synsur      / div
        ave%cdif        = ave%cdif        + d(k)%cdif        / div

@@ -28,9 +28,9 @@ module u3d_mod
   use atm_params, only : wp
   use constants, only : g, T0, r_earth, pi, omega
   use atm_params, only : amas, ra, dpc, i_dpc, dp_com, pbl
-  use atm_params, only : i_mass_com, dps_com_topo, dp_com_topo, dps_com
-  use atm_params, only : c_uter_pol, c_uter_eq
-  use atm_grid, only : im, imc, jm, jmc, km, kmc, k500, k700, dxt, dxu, dy, zl, sqr, aim, dxtg, ftop
+  use atm_params, only : i_mass_com, dps_com_topo, dp_com_topo
+  use atm_params, only : c_uter_eq
+  use atm_grid, only : im, imc, jm, jmc, km, kmc, k500, k700, dxt, dxu, dy, zl, sqr, aim, dxtg, ftop, ftopg
   use atm_grid, only : fcort, cost, sint, cosu, sinu
   use atm_grid, only : pl, rdpl, dplt, dplx, dply, dplxo, dplyo, plx, ply
 
@@ -168,7 +168,7 @@ contains
   !   Purpose    :  computation of 3D wind field and advective mass fluxes
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine u3d(niter, pzsa, ptrop, ugb, vgb, uab, vab, t3, &
-        ua, va, uter, vter, uterf, vterf, u3, u3f, v3, w3, w3_nt, uz500, &
+        ua, va, uter, vter, u3, v3, w3, w3_nt, uz500, &
         fax, faxo, fay, fayo, fac, fac_topo, psi, psi_topo, &
         fax_psi, fay_psi, fax_psi_topo, fay_psi_topo)
 
@@ -185,12 +185,9 @@ contains
 
     real(wp), intent(out  ) :: ua(:,:,:)
     real(wp), intent(out  ) :: va(:,:,:)
-    real(wp), intent(out  ) :: uter(:,:,:)
-    real(wp), intent(out  ) :: vter(:,:,:)
-    real(wp), intent(out  ) :: uterf(:,:,:)
-    real(wp), intent(out  ) :: vterf(:,:,:)
-    real(wp), intent(inout) :: u3(:,:,:)
-    real(wp), intent(inout) :: u3f(:,:,:)   !! as u3, but without the polar damping of the thermal wind
+    real(wp), intent(out  ) :: uter(:,:,:)   !! thermal wind in layers, on all rows including the polar rows
+    real(wp), intent(out  ) :: vter(:,:,:)   !! (the mass fluxes leave it out on the polar rows)
+    real(wp), intent(inout) :: u3(:,:,:)     !! total wind on levels, diagnostic (EKE, stationary waves, uz500, output)
     real(wp), intent(inout) :: v3(:,:,:)
     real(wp), intent(inout) :: w3(:,:,:)
     real(wp), intent(inout) :: w3_nt(:,:,:)
@@ -224,26 +221,14 @@ contains
     real(wp) :: u_g, v_g, ug_b, vg_b
     real(wp) :: u3k, u3kp1, v3k, v3kp1
     real(wp) :: dplxdy, dplydxu
-    real(wp) :: c_damp_eq, c_damp_pol
+    real(wp) :: c_damp_eq
 
     real(wp), dimension(kmc) :: uteri
     real(wp), dimension(kmc) :: vteri
-    real(wp), dimension(kmc) :: uterid           ! zonal thermal wind on levels from the polar damped azonal temperature
-    real(wp) :: cdamp_uz
-    real(wp), dimension(jm)  :: cdamp            ! polar damping factor, applied to the azonal temperature
-    real(wp), dimension(jm,kmc) :: t3z           ! zonal mean temperature on levels
 
 
 
-    ! polar damping factor of the thermal wind and zonal mean temperature
-    do j=1,jm
-      cdamp(j) = min(1._wp,c_uter_pol*cost(j)**2)
-      do k=1,kmc
-        t3z(j,k) = sum(t3(:,j,k))*aim
-      enddo
-    enddo
-
-    !$omp parallel do collapse(2) private(i,j,k,ipl,imi,jmi,iop,i_n,j_n,i_s,j_s,pzx,pzy,dp,pbl_t,pbl_u,pc1,pc2,dp_l,pl1,pl2,fxpbl,fypbl,uabc,vabc,uteri,vteri,uterid,ctv,c_damp_eq,c_damp_pol)
+    !$omp parallel do collapse(2) private(i,j,k,ipl,imi,jmi,iop,i_n,j_n,i_s,j_s,pzx,pzy,dp,pbl_t,pbl_u,pc1,pc2,dp_l,pl1,pl2,fxpbl,fypbl,uabc,vabc,uteri,vteri,ctv,c_damp_eq)
     do j=1,jm
       do i=1,im
 
@@ -334,45 +319,13 @@ contains
 
         c_damp_eq  = min(1._wp, c_uter_eq*sint(j)**2)
 
-        ! thermal wind in layers without polar damping, for the EKE production (synop), u3f and uz500
+        ! thermal wind in layers, damped towards the equator only. The equatorial damping scales the wind.
+        ! It is defined on all rows, the polar rows included, where the meridional difference is taken
+        ! across the pole (opposite longitude).
         do k=1,km
-          uterf(i,j,k) = 0.5_wp*(uteri(k)+uteri(k+1)) * c_damp_eq
-          vterf(i,j,k) = 0.5_wp*(vteri(k)+vteri(k+1)) * c_damp_eq
+          uter(i,j,k) = 0.5_wp*(uteri(k)+uteri(k+1)) * c_damp_eq
+          vter(i,j,k) = 0.5_wp*(vteri(k)+vteri(k+1)) * c_damp_eq
         enddo
-
-        if (j.eq.1 .or. j.eq.jm) then
-
-          ! no thermal wind in the dynamics on the polar rows
-          uter(i,j,:) = 0._wp
-          vter(i,j,:) = 0._wp
-
-        else
-
-          ! thermal wind in layers, dampened at equator and poles
-          c_damp_pol = min(1._wp,c_uter_pol*cost(j)**2)
-          ! Polar damping. Scaling the wind by a latitude dependent factor c is the
-          ! geostrophic wind of f/c, whose beta, beta*(1+2tan^2) at high latitudes, makes the
-          ! flux divergent, and the column mass correction would then return that mass in its
-          ! band, damping the azonal temperature. Instead, the azonal temperature of each row
-          ! is scaled by c before the gradient, which keeps the azonal thermal wind
-          ! non-divergent apart from the true beta, at the cost of an extra zonal wind
-          ! -K*T_az*dc/dy. The zonal mean part carries no meridional flux and is scaled by
-          ! c(j); v is unchanged, as c(j) factors out of the zonal gradient.
-          ! The equatorial damping scales the wind: inside c, K*dc/dy ~ phi/f would stay
-          ! finite at the equator and add a tropical zonal wind of several m/s.
-          uterid(1) = 0._wp
-          uterid(km+1) = 0._wp
-          do k=1,km-1
-            ctv = (zl(k+1)-zl(k))*g/(T0*fcort(j))
-            uterid(k+1) = uterid(k)-ctv*( cdamp(jmi)*(t3(i,jmi,k)-t3z(jmi,k)) - cdamp(j+1)*(t3(i,j+1,k)-t3z(j+1,k)) &
-                                        + cdamp(j)*(t3z(jmi,k)-t3z(j+1,k)) )/(2._wp*dy)
-          enddo
-          do k=1,km
-            uter(i,j,k) = 0.5_wp*(uterid(k)+uterid(k+1)) * c_damp_eq
-            vter(i,j,k) = 0.5_wp*(vteri(k)+vteri(k+1)) * c_damp_eq * c_damp_pol 
-          enddo
-
-        endif
 
       enddo
     enddo
@@ -383,7 +336,12 @@ contains
     !-------------------------------------------------------
 
     ! The geostrophic (ugb,vgb) and the thermal wind (uter,vter) components are carried
-    ! up to the top pressure ptopdyn, through ftop (atm_grid).
+    ! up to the nominal top pressure p_top_adv, through ftop (atm_grid).
+
+    ! The thermal wind enters the mass fluxes on all rows, the polar rows (87.5 deg) included: u and v
+    ! together, so that the nearly non-divergent pair adds little column mass convergence for the mass
+    ! correction to remove (leaving out either component on the polar rows makes it strongly divergent).
+    ! Nothing crosses the pole itself: the pole face has zero length and fay is zero there.
 
     !$omp parallel do collapse(2) private(i,j,k,imi,u_g,v_g,dplxdy,dplydxu)
     do k=1,km
@@ -396,7 +354,9 @@ contains
           ! geostrophic zonal wind on u-points, limited to troposphere
           dplxdy = dplx(i,j,k)*dy
           ! geostrophic and thermal wind, averaged from the T-points to the face
-          u_g = 0.5_wp*(ugb(imi,j)+ugb(i,j))*ftop(k) + 0.5_wp*(uter(imi,j,k)+uter(i,j,k))*ftop(k)
+          ! the equatorial top p_top_ugb_eq (ftopg) caps ugb as well as vgb
+          u_g = 0.5_wp*(ugb(imi,j)+ugb(i,j))*ftopg(j,k)
+          u_g = u_g + 0.5_wp*(uter(imi,j,k)+uter(i,j,k))*ftop(k)
           ! mass flux
           fax(i,j,k) = (u_g+ua(i,j,k))*dplxdy ! m/s * kg/m2 * m = kg/s
           ! orographic component of mass flux 
@@ -418,7 +378,7 @@ contains
           else
             ! geostrophic meridional wind on v-points, limited to troposphere
             dplydxu = dply(i,j,k)*dxu(j)
-            v_g = 0.5_wp*(vgb(i,j-1)+vgb(i,j))*ftop(k) + 0.5_wp*(vter(i,j-1,k)+vter(i,j,k))*ftop(k)
+            v_g = 0.5_wp*(vgb(i,j-1)+vgb(i,j))*0.5_wp*(ftopg(j-1,k)+ftopg(j,k)) + 0.5_wp*(vter(i,j-1,k)+vter(i,j,k))*ftop(k)
             ! mass flux
             fay(i,j,k) = (v_g+va(i,j,k))*dplydxu  ! m/s * kg/m2 * m = kg/s
             ! orographic component of mass flux for temperature
@@ -444,12 +404,6 @@ contains
     !   0  the whole residual in a slab of depth dp_com hanging below the tropopause, so the band follows the tropopause down at high latitudes.
     !   1  as 0, but the topographic term is separated from the rest and given its own potential, returned in a terrain following band from 
     !      dps_com_topo above the local surface, dp_com_topo thick and capped at the tropopause. 
-    !   2  the whole residual, topographic part included, as one correction in a terrain following band from dps_com above the local surface,
-    !      dp_com thick and capped at the tropopause, uniform in pressure across the band (the same wind at every height of the band).
-    !      With dps_com=0 and dp_com=1 the band is the whole column up to the tropopause, the smallest 3-D correction that closes every column:
-    !      minimising sum_k |dF_k|^2/dp_k subject to sum_k dF_k = grad(psi) gives dF_k ~ dp_k
-    !      It is also what a prognostic surface pressure would do in the limit of fast barotropic adjustment: 
-    !      a p_s anomaly exerts the same pressure gradient force at every height, so the flow that removes it is vertically uniform.
 
     ! column convergence before compensation, kg/s (also the diagnostic fac)
     !$omp parallel do collapse(2) private(i,j,k)
@@ -597,54 +551,24 @@ contains
             enddo
           endif
         endif
-        if (i_mass_com.eq.2) then
-          ! terrain following band of thickness dp_com, from dps_com above the local
-          ! surface upwards, its top capped at the tropopause, as for the topographic part
-          ptrx = 0.5_wp*(pzsa(i,j)+pzsa(imi,j))
-          pc1 = max(ptrx-dps_com,ptrop(j)+0.05_wp)
-          pc2 = max(pc1-dp_com,ptrop(j))
-          dp_c = 0._wp
+        ! slab of thickness dp_com hanging below the tropopause
+        pc2 = ptrop(j)
+        pc1 = pc2+dp_com
+        dp_c = 0._wp
+        do k=1,km
+          pl1 = max(min(pl(k),pc1),pl(k+1))
+          pl2 = min(max(pl(k+1),pc2),pl(k))
+          dp_c = dp_c + (pl1-pl2)*rdpl(k)*dplx(i,j,k)
+        enddo
+        if (dp_c.gt.0._wp) then
           do k=1,km
             pl1 = max(min(pl(k),pc1),pl(k+1))
             pl2 = min(max(pl(k+1),pc2),pl(k))
-            dp_c = dp_c + (pl1-pl2)*rdpl(k)*dplx(i,j,k)
+            dp_l = pl1-pl2
+            dfx = fcx*dp_l*rdpl(k)*dplx(i,j,k)/dp_c
+            fax(i,j,k) = fax(i,j,k) + dfx
+            fax_psi(i,j,k) = fax_psi(i,j,k) + dfx
           enddo
-          if (dp_c.gt.0._wp) then
-            do k=1,km
-              pl1 = max(min(pl(k),pc1),pl(k+1))
-              pl2 = min(max(pl(k+1),pc2),pl(k))
-              dp_l = pl1-pl2
-              dfx = fcx*dp_l*rdpl(k)*dplx(i,j,k)/dp_c
-              fax(i,j,k) = fax(i,j,k) + dfx
-              fax_psi(i,j,k) = fax_psi(i,j,k) + dfx
-            enddo
-          elseif (plx(i,j).gt.0._wp) then
-            do k=1,km
-              dfx = fcx*dplx(i,j,k)/plx(i,j)
-              fax(i,j,k) = fax(i,j,k) + dfx
-              fax_psi(i,j,k) = fax_psi(i,j,k) + dfx
-            enddo
-          endif
-        else
-          ! slab of thickness dp_com hanging below the tropopause
-          pc2 = ptrop(j)
-          pc1 = pc2+dp_com
-          dp_c = 0._wp
-          do k=1,km
-            pl1 = max(min(pl(k),pc1),pl(k+1))
-            pl2 = min(max(pl(k+1),pc2),pl(k))
-            dp_c = dp_c + (pl1-pl2)*rdpl(k)*dplx(i,j,k)
-          enddo
-          if (dp_c.gt.0._wp) then
-            do k=1,km
-              pl1 = max(min(pl(k),pc1),pl(k+1))
-              pl2 = min(max(pl(k+1),pc2),pl(k))
-              dp_l = pl1-pl2
-              dfx = fcx*dp_l*rdpl(k)*dplx(i,j,k)/dp_c
-              fax(i,j,k) = fax(i,j,k) + dfx
-              fax_psi(i,j,k) = fax_psi(i,j,k) + dfx
-            enddo
-          endif
         endif
       enddo
     enddo
@@ -692,52 +616,23 @@ contains
             enddo
           endif
         endif
-        if (i_mass_com.eq.2) then
-          ptry = 0.5_wp*(pzsa(i,j)+pzsa(i,j-1))
-          ptrj = 0.5_wp*(ptrop(j)+ptrop(j-1))
-          pc1 = max(ptry-dps_com,ptrj+0.05_wp)
-          pc2 = max(pc1-dp_com,ptrj)
-          dp_c = 0._wp
+        pc2 = 0.5_wp*(ptrop(j)+ptrop(j-1))
+        pc1 = pc2+dp_com
+        dp_c = 0._wp
+        do k=1,km
+          pl1 = max(min(pl(k),pc1),pl(k+1))
+          pl2 = min(max(pl(k+1),pc2),pl(k))
+          dp_c = dp_c + (pl1-pl2)*rdpl(k)*dply(i,j,k)
+        enddo
+        if (dp_c.gt.0._wp) then
           do k=1,km
             pl1 = max(min(pl(k),pc1),pl(k+1))
             pl2 = min(max(pl(k+1),pc2),pl(k))
-            dp_c = dp_c + (pl1-pl2)*rdpl(k)*dply(i,j,k)
+            dp_l = pl1-pl2
+            dfy = fcy*dp_l*rdpl(k)*dply(i,j,k)/dp_c
+            fay(i,j,k) = fay(i,j,k) + dfy
+            fay_psi(i,j,k) = fay_psi(i,j,k) + dfy
           enddo
-          if (dp_c.gt.0._wp) then
-            do k=1,km
-              pl1 = max(min(pl(k),pc1),pl(k+1))
-              pl2 = min(max(pl(k+1),pc2),pl(k))
-              dp_l = pl1-pl2
-              dfy = fcy*dp_l*rdpl(k)*dply(i,j,k)/dp_c
-              fay(i,j,k) = fay(i,j,k) + dfy
-              fay_psi(i,j,k) = fay_psi(i,j,k) + dfy
-            enddo
-          elseif (ply(i,j).gt.0._wp) then
-            do k=1,km
-              dfy = fcy*dply(i,j,k)/ply(i,j)
-              fay(i,j,k) = fay(i,j,k) + dfy
-              fay_psi(i,j,k) = fay_psi(i,j,k) + dfy
-            enddo
-          endif
-        else
-          pc2 = 0.5_wp*(ptrop(j)+ptrop(j-1))
-          pc1 = pc2+dp_com
-          dp_c = 0._wp
-          do k=1,km
-            pl1 = max(min(pl(k),pc1),pl(k+1))
-            pl2 = min(max(pl(k+1),pc2),pl(k))
-            dp_c = dp_c + (pl1-pl2)*rdpl(k)*dply(i,j,k)
-          enddo
-          if (dp_c.gt.0._wp) then
-            do k=1,km
-              pl1 = max(min(pl(k),pc1),pl(k+1))
-              pl2 = min(max(pl(k+1),pc2),pl(k))
-              dp_l = pl1-pl2
-              dfy = fcy*dp_l*rdpl(k)*dply(i,j,k)/dp_c
-              fay(i,j,k) = fay(i,j,k) + dfy
-              fay_psi(i,j,k) = fay_psi(i,j,k) + dfy
-            enddo
-          endif
         endif
       enddo
     enddo
@@ -759,7 +654,6 @@ contains
           ! on the polar rows v at the T-point is the v of the one interior face (v does not vanish at the pole)
           vg_b = vgb(i,j)
           u3(i,j,1) = 0.5_wp*(ua(i,j,1)+ua(ipl,j,1)) + ug_b
-          u3f(i,j,1) = u3(i,j,1)
           v3(i,j,1) = 0.5_wp*(va(i,max(j,2),1)+va(i,min(j+1,jm),1)) + vg_b
           do k=1,km-1     
             u3k   = 0.5_wp*(ua(i,j,k)+ua(ipl,j,k)) + ug_b + uter(i,j,k)
@@ -767,9 +661,7 @@ contains
             u3kp1 = 0.5_wp*(ua(i,j,k+1)+ua(ipl,j,k+1)) + ug_b + uter(i,j,k+1)
             v3kp1 = 0.5_wp*(va(i,max(j,2),k+1)+va(i,min(j+1,jm),k+1)) + vg_b + vter(i,j,k+1)
             u3(i,j,k+1) = 0.5_wp*(u3k+u3kp1)
-            ! the same without the polar damping of the thermal wind
-            u3f(i,j,k+1) = u3(i,j,k+1) + 0.5_wp*(uterf(i,j,k)-uter(i,j,k) + uterf(i,j,k+1)-uter(i,j,k+1))
-            v3(i,j,k+1) = 0.5_wp*(v3k+v3kp1) 
+            v3(i,j,k+1) = 0.5_wp*(v3k+v3kp1)
           enddo
 
           ! z-component and vertical velocity        
@@ -821,14 +713,7 @@ contains
 
       ! zonal mean 500 hPa zonal wind
       do j=1,jm
-        ! polar damping of the thermal wind in the wind for the sea level pressure, same factor as the thermal wind (c_uter_pol)
-        cdamp_uz = 1._wp
-        if (c_uter_pol.gt.0._wp) cdamp_uz = min(1._wp,c_uter_pol*cost(j)**2)
-        uz500(j) = 0._wp
-        do i=1,im
-          uz500(j) = uz500(j) + (u3f(i,j,k500) &
-            - (1._wp-cdamp_uz)*0.5_wp*(uterf(i,j,k500-1)+uterf(i,j,k500)))/im
-        enddo
+        uz500(j) = sum(u3(:,j,k500))*aim
       enddo
 
     endif
