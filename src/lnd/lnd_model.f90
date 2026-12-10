@@ -523,7 +523,7 @@ contains
       if( lnd%f_veg .gt. 0._wp ) then
        ! do photosynthesis
        call photosynthesis(lndp%co2,lndp%c13_c12_atm,lndp%c14_c_atm, &
-                          lnd%frac_surf,lnd%t2m,lnd%t2m_min_mon,lnd%gdd5,lnd%t_soil(1:nl), &
+                          lnd%frac_surf,lnd%t2m,lnd%t2m_min_mon,lnd%t_soil(1:nl), &
                           lnd%q2m,lnd%pressure,lnd%swnet,lnd%albedo,lnd%daylength(doy), &
                           lnd%theta_w,lnd%theta_field,lnd%theta_wilt,lnd%psi,lnd%wilt,lnd%root_frac, &
                           lnd%lai,lnd%phen, &
@@ -951,6 +951,7 @@ contains
        call dyn_veg(lndp%co2,lnd%f_veg,lnd%f_veg_old,lnd%f_ice_grd,lnd%f_ice_grd_old,lnd%f_ice_nbr, &
                    lnd%f_lake,lnd%f_lake_old,lnd%f_shelf,lnd%f_shelf_old, lnd%f_crop, lnd%f_pasture, &
                    lnd%gamma_luc, lnd%z_veg_std, lnd%gamma_ice, lnd%gamma_dist,lnd%gamma_dist_cum, lnd%gamma_fire, lnd%gamma_fire_cum, &
+                   lnd%t2m_min_mon, lnd%gdd5, &
                    lnd%npp_ann,lnd%npp13_ann,lnd%npp14_ann, &
                    lnd%gamma_leaf, lnd%f_deciduous, lnd%lambda, &
                    lnd%lai_bal,lnd%sai,lnd%root_frac,lnd%litter_in_frac, &

@@ -68,7 +68,7 @@ contains
   !                 after Haxeltine & Prentice, 1996. Used also in LPJ
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine photosynthesis(co2,c13_c12_atm,c14_c_atm, &
-                           frac_surf,t2m,t2m_min_mon,gdd5,t_soil,q2m,pressure,swnet,albedo,daylength, &
+                           frac_surf,t2m,t2m_min_mon,t_soil,q2m,pressure,swnet,albedo,daylength, &
                            theta_w,theta_field,theta_wilt,psi,wilt,root_frac, &
                            lai,phen,leaf_c,stem_c,root_c, &
                            discrimination,ci,g_can,gpp,npp,npp13,npp14,npp_cum,npp13_cum,npp14_cum,npp_ann,npp13_ann,npp14_ann, &
@@ -78,7 +78,7 @@ contains
 
     real(wp), intent(in) :: co2, c13_c12_atm, c14_c_atm
     real(wp), dimension(:), intent(in) :: frac_surf, pressure, t2m, q2m, swnet, albedo
-    real(wp), intent(in) :: t2m_min_mon, gdd5, daylength
+    real(wp), intent(in) :: t2m_min_mon, daylength
     real(wp), dimension(:), intent(in) :: theta_w, theta_field, theta_wilt, psi, t_soil
     real(wp), dimension(:), intent(in) :: lai, phen
     real(wp), dimension(:), intent(in) :: leaf_c
@@ -92,7 +92,6 @@ contains
     real(wp), dimension(:), intent(inout) :: npp_ann, npp13_ann, npp14_ann
 
     integer :: n, k
-    logical :: lim_bio
     real(wp) :: tleaf, vpd, sqrt_vpd, par, apar, temp_air, hum_air, swdown, f_veg, p
     real(wp) :: pO2, tau, kc, ko, gamma_star, eta_star, fac, fexp
     real(wp) :: beta_theta, dtheta, zeta, xi 
@@ -155,11 +154,7 @@ contains
 
       do n=1,npft
 
-        ! bioclimatic limit, 10 degC tolerance
-        lim_bio = (t2m_min_mon-T0).ge.(pft_par%t_cmon_min(n)-10._wp) .and. (t2m_min_mon-T0).le.(pft_par%t_cmon_max(n)+10._wp) &
-          .and. gdd5.ge.(pft_par%gdd5_min(n)-200._wp)
-
-        if(lai(n).gt.0._wp .and. lim_bio) then
+        if(lai(n).gt.0._wp) then
 
           fexp = (1._wp-exp(-veg_par%ext_coef*lai(n)))
           ! absorbed PAR limited by the fraction of par assimilated at ecosystem level, the leaf scattering

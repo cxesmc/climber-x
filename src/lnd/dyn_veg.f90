@@ -52,7 +52,7 @@ contains
   subroutine dyn_veg(co2, f_veg ,f_veg_old, f_ice_grd, f_ice_grd_old, f_ice_nbr, f_lake, f_lake_old, f_shelf, f_shelf_old, &
                     f_crop, f_pasture, gamma_luc, &
                     z_veg_std, gamma_ice, &
-                    gamma_dist, gamma_dist_cum, gamma_fire, gamma_fire_cum, npp_ann, npp13_ann, npp14_ann, &
+                    gamma_dist, gamma_dist_cum, gamma_fire, gamma_fire_cum, t2m_min_mon, gdd5, npp_ann, npp13_ann, npp14_ann, &
                     gamma_leaf, f_deciduous, lambda, lai_bal, sai, &
                     root_frac, litter_in_frac, &
                     veg_c, veg_c13, veg_c14, leaf_c, stem_c, root_c, &
@@ -72,6 +72,7 @@ contains
     real(wp), intent(in) :: f_shelf, f_shelf_old
     real(wp), intent(in) :: f_crop, f_pasture
     real(wp), intent(in) :: z_veg_std
+    real(wp), intent(in) :: t2m_min_mon, gdd5
     real(wp), dimension(:), intent(inout) :: gamma_luc, gamma_ice, gamma_dist, gamma_dist_cum, gamma_fire, gamma_fire_cum
     real(wp), dimension(:), intent(inout) :: npp_ann, npp13_ann, npp14_ann
     real(wp), dimension(:), intent(inout) :: gamma_leaf, lambda, lai_bal, sai
@@ -121,6 +122,9 @@ contains
 
     real(wp) :: lai_n, lai_np1, f, fp
     real(wp), dimension(npft) :: sla, sla_old
+    real(wp), dimension(npft) :: c_floor, c13_floor, c14_floor
+    real(wp), dimension(npft) :: f_estab
+    real(wp) :: sla_n, npp_crit
 
 
     f_z_std = exp(-z_veg_std/veg_par%z_veg_std_crit)
@@ -154,6 +158,18 @@ contains
       if (time_eoy_lnd) then
         gamma_dist = gamma_dist_cum 
         gamma_dist_cum = 0._wp
+        if (veg_par%i_bio_lim.eq.1) then
+          ! carbon starvation mortality: increases linearly as annual NPP drops below the NPP needed to sustain LAI=lai_min
+          do n=1,npft
+            sla_n = pft_par%sla(n)
+            if (veg_par%l_sla_dec .and. (flag_tree(n).eq.1 .or. flag_shrub(n).eq.1)) then
+              sla_n = pft_par%sla(n) * (1._wp + (veg_par%c_sla_dec-1._wp)*f_deciduous(n))
+            endif
+            npp_crit = ((gamma_leaf(n)+pft_par%gamma_root(n))/sla_n*pft_par%lai_min(n) &
+              + pft_par%gamma_stem(n)*pft_par%awl(n)*pft_par%lai_min(n)**pft_par%bwl) / (1._wp-veg_par%lambda_min)
+            gamma_dist(n) = gamma_dist(n) + veg_par%gamma_cb_max * min(1._wp, max(0._wp, 1._wp-npp_ann(n)/npp_crit))
+          enddo
+        endif
         gamma_fire = gamma_fire_cum 
         gamma_fire_cum = 0._wp
       endif
@@ -240,14 +256,10 @@ contains
         endif
 
         ! update vegetation carbon pools based on new balanced LAI
-        if (lai_bal(n).eq.pft_par%lai_min(n)) then
-          ! at the LAI floor keep the specific leaf area of the existing leaves (as in the LAI solve above):
-          ! with a changing sla (l_sla_dec) leaf/root carbon would otherwise change at fixed LAI without NPP,
-          ! creating carbon out of nothing when sla decreases
-          leaf_c(n) = lai_bal(n)/sla_old(n)
-        else
-          leaf_c(n) = lai_bal(n)/sla(n)
-        endif
+        ! at the LAI floor the leaves follow the current specific leaf area as well: keeping sla_old there locked
+        ! seed-fraction PFTs at the floor whenever sla decreased (f_deciduous dropping), because the LAI solve then had
+        ! to rebuild 2*L*(1/sla-1/sla_old) in one step; carbon gained this way is booked as uptake (c_floor, below)
+        leaf_c(n) = lai_bal(n)/sla(n)
         root_c(n) = leaf_c(n)
         stem_c(n) = pft_par%awl(n)*lai_bal(n)**pft_par%bwl
         veg_c(n)  = leaf_c(n)+root_c(n)+stem_c(n) 
@@ -264,9 +276,18 @@ contains
 
       ! ----------------- vegetation dynamics ---------------------------
 
+      ! establishment: with i_bio_lim=1 a PFT outside its t_cmon_max/gdd5_min limits cannot expand
+      ! (the NPP fraction lambda allocated to expansion then goes to litter via carbon_loss_rate)
+      f_estab = 1._wp
+      if (veg_par%i_bio_lim.eq.1) then
+        do n=1,npft
+          if ((t2m_min_mon-T0).gt.pft_par%t_cmon_max(n) .or. gdd5.lt.pft_par%gdd5_min(n)) f_estab(n) = 0._wp
+        enddo
+      endif
+
       ! competition and colonisation rate
       do n=1,npft
-        cc(n) = lambda(n)*npp(n)/veg_c(n)
+        cc(n) = f_estab(n)*lambda(n)*npp(n)/veg_c(n)
       enddo
 
       ! competition/dominance factors
@@ -352,10 +373,10 @@ contains
 
           ! semi-implicit scheme, implicit in nth-pft
           ! solve quadratic equation
-          a = lambda(n)*npp(n)/veg_c_old(n) * delta(n,n)
+          a = f_estab(n)*lambda(n)*npp(n)/veg_c_old(n) * delta(n,n)
           b = 1._wp/dt_v &
             + gamma_dist(n) + gamma_luc(n) + gamma_ice(n) &
-            - lambda(n)*npp(n)/veg_c_old(n) * (1._wp - sum_c(n) - cluc)
+            - f_estab(n)*lambda(n)*npp(n)/veg_c_old(n) * (1._wp - sum_c(n) - cluc)
           c = -pft_frac_old(n)/dt_v
           !if (a.eq.0._wp) then
           if (a.lt.epsilon(1._wp)) then
@@ -431,7 +452,7 @@ contains
         if( sum_v .gt. 1._wp ) then
           growth_sum = 0._wp
           do n=1,npft
-            growth(n) = lambda(n)*npp(n)/veg_c(n)*sum_cij(n)*pft_frac(n) / gamma_dist(n)
+            growth(n) = f_estab(n)*lambda(n)*npp(n)/veg_c(n)*sum_cij(n)*pft_frac(n) / gamma_dist(n)
             growth(n) = max(1.e-10_wp,growth(n))
           enddo
           do n=1,npft
@@ -452,12 +473,17 @@ contains
       enddo norm
 
       ! compute litterfall
+      c_floor   = 0._wp
+      c13_floor = 0._wp
+      c14_floor = 0._wp
       do n=1,npft
 
         if (lai_bal(n).eq.pft_par%lai_min(n)) then
           litter_pft(:,n) = -((leaf_c(n)-leaf_c_old(n) + stem_c(n)-stem_c_old(n))*litter_in_frac(:) &
             + (root_c(n)-root_c_old(n))*root_frac(:,n))/dt_v
           if (sum(litter_pft(:,n)).lt.1e-20_wp) then
+            ! carbon gained at the LAI floor (sla decrease) is taken from the atmosphere, kgC/m2/s
+            c_floor(n) = -sum(litter_pft(:,n))
             litter_pft(:,n)   = 0._wp
           endif
         else
@@ -532,6 +558,8 @@ contains
           ! otherwise 13C/14C are diluted each time veg_c grows (ratchet towards zero in seed-fraction PFTs)
           veg_c13(n) = veg_c13_old(n)/veg_c_old(n)*veg_c(n)
           veg_c14(n) = veg_c14_old(n)/veg_c_old(n)*veg_c(n) / (1._wp + c14_tdec*dt_v)
+          c13_floor(n) = veg_c13_old(n)/veg_c_old(n)*c_floor(n)
+          c14_floor(n) = veg_c14_old(n)/veg_c_old(n)*c_floor(n)
         else
           ! implicit scheme
           veg_c13(n) = (veg_c13(n) + (1._wp-lambda(n))*npp13(n)*dt_v) / (1._wp + 1._wp/veg_c(n)*sum(litter_pft(:,n))*dt_v)
@@ -666,14 +694,15 @@ contains
       endif
 
       ! actual net carbon uptake trough photosynthesis, kgC/m2/s, used to compute net land carbon balance
-      npp_real   = sum(npp*pft_frac)
-      npp13_real = sum(npp13*pft_frac)
-      npp14_real = sum(npp14*pft_frac)
+      ! including carbon gained at the LAI floor
+      npp_real   = sum((npp+c_floor)*pft_frac)
+      npp13_real = sum((npp13+c13_floor)*pft_frac)
+      npp14_real = sum((npp14+c14_floor)*pft_frac)
 
       if (check_carbon) then
 
         carbon_bal_veg = sum(veg_c*pft_frac)-sum(veg_c_old*pft_frac_old) &
-          - sum(npp*pft_frac)*dt_v &
+          - sum((npp+c_floor)*pft_frac)*dt_v &
           + sum(litterfall(:,ic_min))*dt_v &
           + sum(fire_leaf(:)+fire_stem(:)+fire_root(:))*dt_v
         if (abs(carbon_bal_veg).gt.1.e-5_wp) then 
