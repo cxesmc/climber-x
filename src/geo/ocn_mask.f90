@@ -27,7 +27,8 @@ module ocn_mask_mod
 
   use precision, only : wp
   use geo_params, only : f_crit, l_ocn_topo
-  use geo_params, only : l_close_panama, l_close_bering, l_close_iberia 
+  use geo_params, only : l_close_panama, l_close_bering, l_close_iberia
+  use geo_params, only : l_close_custom, n_close_custom, i_close_custom, j_close_custom
   use geo_grid, only : ni, nj, n_topo_sur, i_topo_sur, j_topo_sur, i0_topo, i1_topo, j0_topo, j1_topo
   use fill_ocean_mod, only : fill_ocean_lowres
   use ocn_topology_mod, only : ocn_topology
@@ -60,7 +61,7 @@ contains
 
   integer, intent(out) :: mask_ocn(:,:)      !! coarse ocean mask (1 = ocean, 0 = land)
 
-  integer :: i, j, nocn
+  integer :: i, j, n, nocn
   real(wp), dimension(ni,nj) :: f_ocn
   real(wp), dimension(ni,nj) :: f_ocn_max
   logical, dimension(ni,nj) :: mask_fix
@@ -117,6 +118,12 @@ contains
   ! and the u-face to the Gulf of Lion cell (2.5E,42.5N)
   if (l_close_iberia) then
     mask_fix(36,27) = .true.
+  endif
+  ! option to close user-specified grid cells
+  if (l_close_custom) then
+    do n=1,n_close_custom
+      mask_fix(i_close_custom(n),j_close_custom(n)) = .true.
+    enddo
   endif
   where (mask_fix) mask_ocn = 0
 

@@ -5,7 +5,8 @@
 | time | time | years BP | N/A |
 | x | x | km | N/A |
 | y | y | km | N/A |
-| alb_bg | x, y, time | / | backround (ice/bare soil) albedo |
+| alb_bg_vis | x, y, time | / | visible background (ice/bare soil) albedo |
+| alb_bg_nir | x, y, time | / | near-infrared background (ice/bare soil) albedo |
 | alb_ice | x, y, time | / | ice albedo |
 | area | x, y, time | km^2 | grid cell area |
 | dz_dx_sur | x, y, time | m/m | zonal gradient of surface elevation |
