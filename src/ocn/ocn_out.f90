@@ -1544,9 +1544,9 @@ contains
           do k=k1(i,j),maxk
             kr = maxk-k+1
             ! advective transport
-            tv2 = ocn%fay(i,j,k,1)*cap_w*ocn%rho(i,j,k)/dt  ! W
+            tv2 = ocn%fay(i,j,k,1)*cap_w*rho0/dt  ! W
             ! diffusive transport
-            tv3 = ocn%fdy(i,j,k,1)*cap_w*ocn%rho(i,j,k)/dt  ! W
+            tv3 = ocn%fdy(i,j,k,1)*cap_w*rho0/dt  ! W
             hftz(j,kr) = hftz(j,kr) + (tv2 + tv3)/dz(k)
             hft(1,j) = hft(1,j) + tv2 + tv3
             hft(2,j) = hft(2,j) + tv2
@@ -3448,7 +3448,7 @@ contains
 
     do j=1,maxj
       do i=1,maxi
-        mon_o(mon)%fayti(i,j) = mon_o(mon)%fayti(i,j) + sum(ocn%fay(i,j,k1(i,j):maxk,1)*ocn%rho(i,j,k1(i,j):maxk))*cap_w/dt * mon_avg ! W
+        mon_o(mon)%fayti(i,j) = mon_o(mon)%fayti(i,j) + sum(ocn%fay(i,j,k1(i,j):maxk,1))*cap_w*rho0/dt * mon_avg ! W
         mon_o(mon)%fdyti(i,j) = mon_o(mon)%fdyti(i,j) + sum(ocn%fdy(i,j,k1(i,j):maxk,1)*ocn%rho(i,j,k1(i,j):maxk))*cap_w/dt * mon_avg ! W
       enddo
     enddo

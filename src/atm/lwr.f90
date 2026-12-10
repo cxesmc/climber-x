@@ -28,7 +28,7 @@ module lw_radiation_mod
   use atm_params, only : wp
   use constants, only : fqsat, sigma
   use control, only : co2_ref, ch4_ref, n2o_ref
-  use atm_params, only : p0, ra, hatm, hpbl, c_hcld_dz_min
+  use atm_params, only : p0, ra, hatm, hpbl, c_hcld_dz_min, hgams
   use constants, only : T0
   use atm_params, only : i_lw_cld, c_lw_clot, i_lw_cld_ice, c_lw_clot_ice, T_lw_ice
   use atm_params, only : ak_co2, beta_co2
@@ -39,7 +39,8 @@ module lw_radiation_mod
   use atm_params, only : ak_wv_3b, a_vap_3b, beta_vap_3b, a2_vap_3b, beta2_vap_3b, a3_vap_3b
   use atm_params, only : ak_o3_3b, a_o3_3b, beta_o3_3b
   use atm_params, only : k_co2w, k_co2r, b_co2w, c_co2_hi, z_top_lw
-  use atm_grid, only : im, jm, kmc, nm, i_ocn
+  use atm_params, only : c_gam_str
+  use atm_grid, only : im, jm, kmc, nm, i_ocn, fit
   use atm_grid, only : zl, llwr, llwr1, llwr2, llwr3, llwr4, nlwr1, nlwr2, nlwr3, nlwr4
   use vesta_mod, only : t_prof, rh_prof
   !$ use omp_lib
@@ -70,7 +71,11 @@ module lw_radiation_mod
   logical :: l_pfrac_init = .false.
 
   private
-  public :: lw_radiation
+  public :: lw_radiation, lwr_set_gstr
+
+  ! K/m, stratospheric temperature increase with height above htrop in the LW column, per latitude row;
+  ! set each step from the Hadley cell geometry by lwr_set_gstr (atm_model), before the LW calls
+  real(wp) :: gstr_row(jm) = 0._wp
 
 contains
 
@@ -181,7 +186,7 @@ contains
     integer :: n_col
     logical :: l_new_col
     logical :: l_p, l_c
-    real(wp) :: prof_p(5), prof_c(4), dtq
+    real(wp) :: prof_p(5), prof_c(4), dtq, gstr
 
     real(wp), dimension(nm) :: fst
     real(wp), dimension(nm) :: flwr_sur
@@ -274,10 +279,13 @@ contains
 
     !$omp parallel do collapse(2) private(i, j, n, zlwr, tlwr, tice, qlwr, O3lwr, DCS, DCL, BSB, fcl_up, fcl_dw, fcs_up, fcs_dw) &
     !$omp private (fst, flwr_sur, flwr_top, flwr_top_cs, flwr_top_cld, flwr_tro, flwr_tro_cs, flwr_cld) &
-    !$omp private (fbl_up, fbl_dw, fbs_up, fbs_dw, BSB3, DCS3, DCL3, ib, tsur_eff, pf_sur, n_col, l_new_col) &
+    !$omp private (fbl_up, fbl_dw, fbs_up, fbs_dw, BSB3, DCS3, DCL3, ib, tsur_eff, pf_sur, n_col, l_new_col, gstr) &
     !$omp firstprivate (prof_p, prof_c, dtq)
     do i=1,im
       do j=1,jm 
+
+        ! temperature increase with height in the stratosphere of the LW column (lwr_set_gstr)
+        gstr = gstr_row(j)
 
         if (l_p) prof_p = [tam_p(i,j), gams_p(i,j), gamb_p(i,j), gamt_p(i,j), dt_p(i,j)]
         if (l_c) prof_c = [tam_c(i,j), gams_c(i,j), gamb_c(i,j), gamt_c(i,j)]
@@ -300,12 +308,12 @@ contains
               ! same as for n_col
             else if (.not.fb_q) then
               call lwr_column(zsa(i,j), zs(i,j,n), htrop(i,j), hcld(i,j), &    ! in
-                gams(i,j), gamb(i,j), gamt(i,j), tam(i,j), ram(i,j), hrm(i,j), ttrop(i,j), o3(i,j,:), &   ! in
+                gams(i,j), gamb(i,j), gamt(i,j), tam(i,j), ram(i,j), hrm(i,j), ttrop(i,j), gstr, o3(i,j,:), &   ! in
                 l_p, prof_p, l_c, prof_c, dtq, &   ! in
                 zlwr, tlwr, qlwr, O3lwr, tice)    ! out
             else
               call lwr_column(zsa(i,j), zs(i,j,n), htrop(i,j), hcld(i,j), &    ! in
-                gams(i,j), gamb(i,j), gamt(i,j), tam(i,j), ram(i,j), hrm(i,j), ttrop(i,j), o3(i,j,:), &   ! in
+                gams(i,j), gamb(i,j), gamt(i,j), tam(i,j), ram(i,j), hrm(i,j), ttrop(i,j), gstr, o3(i,j,:), &   ! in
                 l_p, prof_p, l_c, prof_c, dtq, &   ! in
                 zlwr, tlwr, qlwr, O3lwr, tice, &    ! out
                 gams_q(i,j), gamb_q(i,j), gamt_q(i,j), tam_q(i,j), ttrop_q(i,j), htrop_q(i,j)) ! optional input arguments for feedback analysis
@@ -479,7 +487,7 @@ contains
   !   Subroutine :  l w r _ c o l u m n
   !   Purpose    :  derive temperature, humidity and ozone at lwr levels, returned at z*
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine lwr_column(zsa, zs, htrop, hcld, gams, gamb, gamt, tam, ram, hrm, ttrop, O3, &
+  subroutine lwr_column(zsa, zs, htrop, hcld, gams, gamb, gamt, tam, ram, hrm, ttrop, gstr, O3, &
       l_p, prof_p, l_c, prof_c, dtq, &
       zlwr, tlwr, qlwr, O3lwr, tice, &    
       gams_q, gamb_q, gamt_q, tam_q, ttrop_q, htrop_q) ! optional input arguments for feedback analysis
@@ -497,6 +505,7 @@ contains
     real(wp), intent(in ) :: ram
     real(wp), intent(in ) :: hrm
     real(wp), intent(in ) :: ttrop
+    real(wp), intent(in ) :: gstr     ! K/m, stratospheric temperature increase with height above htrop
     real(wp), intent(in ) :: O3(:)
     ! feedback analysis: l_p, perturbation at fixed pressure, prof_p = reference profile
     ! (tam, gams, gamb, gamt) that sets the level pressures + temperature offset dt;
@@ -579,13 +588,13 @@ contains
       tlwr(k) = t_prof(zs, zlwr(k), tamz, gams, gamb, gamt, htrop, 1)
     enddo
     do k=llwr3+1,llwr4
-      tlwr(k) = ttrop
+      tlwr(k) = ttrop + gstr*(zlwr(k)-htrop)
     enddo
 
     ! Log-pressure heights z* = -hatm*ln(p/p0) of the levels from the hypsometric equation,
     ! dz* = (T0/T)*dz, anchored at the surface z* = zs (surface pressure p0*exp(-zs/hatm), as in
     ! the dynamics); trapezoidal in 1/T, T being smooth between the levels and constant above
-    ! the tropopause. lwr_transfer(_3b) write the absorber amounts with the isothermal
+    ! the tropopause (linear there, ttrop + gstr*(z-htrop)). lwr_transfer(_3b) write the absorber amounts with the isothermal
     ! reference, rho = ra*exp(-z/hatm) and (p/p0)**ak = exp(-ak*z/hatm), which is exact in z*:
     ! rho(z*)*dz* = -dp/g. The levels are therefore handed to them as z*, and their ra2 is the
     ! density at z* = zs.
@@ -602,7 +611,7 @@ contains
     ! pressure level, it is smaller than tam's change at fixed pressure. The stratosphere (ttrop)
     ! is not perturbed.
     if (l_p) then
-      call t_levels(zsa, zs, zlwr, htrop, ttrop, prof_p(1), prof_p(2), prof_p(3), prof_p(4), t_r)
+      call t_levels(zsa, zs, zlwr, htrop, ttrop, gstr, prof_p(1), prof_p(2), prof_p(3), prof_p(4), t_r)
       call zst_levels(zlwr, t_r, zst_r)
       call t_at_zst(zs, zlwr, htrop, ttrop, tlwr(1), gams, gamb, gamt, zst, zst_r, t_a)
       tlwr(1) = tlwr(1) + prof_p(5)
@@ -616,7 +625,7 @@ contains
     ! one, or (feedback analysis) that of profile prof_c at the level pressures, so that the cloud
     ! phase change can be attributed to the cloud feedback rather than to the temperature feedbacks
     if (l_c) then
-      call t_levels(zsa, zs, zlwr, htrop, ttrop, prof_c(1), prof_c(2), prof_c(3), prof_c(4), t_r)
+      call t_levels(zsa, zs, zlwr, htrop, ttrop, gstr, prof_c(1), prof_c(2), prof_c(3), prof_c(4), t_r)
       call zst_levels(zlwr, t_r, zst_r)
       call t_at_zst(zs, zlwr, htrop, ttrop, t_r(1), prof_c(2), prof_c(3), prof_c(4), zst_r, zst, tice)
     else
@@ -644,7 +653,7 @@ contains
     ! own log-pressure height (hypsometry of its own temperature profile) equals zst(k). When the q-profile
     ! is the actual profile this is the identity.
     if (fb_q) then
-      call t_levels(zsa, zs, zlwr, htrop_q, ttrop_q, tam_q, gams_q, gamb_q, gamt_q, t_r)
+      call t_levels(zsa, zs, zlwr, htrop_q, ttrop_q, gstr, tam_q, gams_q, gamb_q, gamt_q, t_r)
       call zst_levels(zlwr, t_r, zst_r)
       call t_at_zst(zs, zlwr, htrop_q, ttrop_q, t_r(1), gams_q, gamb_q, gamt_q, zst_r, zst, t_a, zp_q)
       qlwr(1) = fqsat(t_r(1),p0*exp(-zst(1)/hatm))*ram
@@ -706,15 +715,38 @@ contains
 
 
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  !   Subroutine :  l w r _ s e t _ g s t r
+  !   Purpose    :  stratospheric temperature increase with height in the LW column per row:
+  !                 c_gam_str in the BDC-upwelling (Hadley) region, where the cold tropical tropopause
+  !                 lies under a warmer lower stratosphere, falling off poleward of the Hadley edges,
+  !                 weight 1/(1+((lat-had_fi)/(had_width/2))^8) (1/2 at the edges)
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine lwr_set_gstr(had_fi, had_width)
+
+    implicit none
+
+    real(wp), intent(in) :: had_fi      ! rad, centre of the Hadley cells
+    real(wp), intent(in) :: had_width   ! rad, total width of the Hadley cells
+
+    integer :: j
+
+    do j=1,jm
+      gstr_row(j) = c_gam_str/(1._wp+((fit(j)-had_fi)/max(0.5_wp*had_width,1.e-2_wp))**8)
+    enddo
+
+  end subroutine lwr_set_gstr
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   !   Subroutine :  t _ l e v e l s
   !   Purpose    :  temperature profile at the geometric heights of the lwr levels
   !                 (same expressions as in lwr_column)
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  pure subroutine t_levels(zsa, zs, zgeo, htrop, ttrop, tam, gams, gamb, gamt, tz)
+  pure subroutine t_levels(zsa, zs, zgeo, htrop, ttrop, gstr, tam, gams, gamb, gamt, tz)
 
     implicit none
 
-    real(wp), intent(in) :: zsa, zs, htrop, ttrop, tam, gams, gamb, gamt
+    real(wp), intent(in) :: zsa, zs, htrop, ttrop, gstr, tam, gams, gamb, gamt
     real(wp), intent(in) :: zgeo(:)
     real(wp), intent(out) :: tz(:)
 
@@ -727,7 +759,7 @@ contains
       tz(k) = t_prof(zs, zgeo(k), tamz, gams, gamb, gamt, htrop, 1)
     enddo
     do k=llwr3+1,llwr4
-      tz(k) = ttrop
+      tz(k) = ttrop + gstr*(zgeo(k)-htrop)
     enddo
 
   end subroutine t_levels

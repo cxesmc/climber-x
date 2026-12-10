@@ -87,7 +87,6 @@ module atm_params
   integer  :: nsmooth_mtz     !! passes of the meridional 1-2-1 smoothing of the zonal mean mountain torque (0 = off)
   real(wp) :: pbl             !! relative pressure of the PBL top (p/ps), uniform in latitude
 
-  real(wp) :: c_uter_pol
   real(wp) :: c_uter_eq
   integer :: i_mass_com
   real(wp) :: dps_com_topo
@@ -104,22 +103,30 @@ module atm_params
   real(wp) :: c_aslp_temp_tau
   real(wp) :: c_aslp_temp_dT
   real(wp) :: c_aslp_temp_wtau
-  logical :: l_aslp_topo
-  real(wp) :: c_aslp_sw_amp
-  real(wp) :: c_aslp_sw_tau
-  real(wp) :: c_aslp_sw_h
-  real(wp) :: c_aslp_sw_umin
-  real(wp) :: c_aslp_sw_fr
-  real(wp) :: c_aslp_sw_nbv
-  real(wp) :: c_aslp_sw_lateq
-  integer :: n_aslp_sw
+  ! stationary waves: solver, shared by both forcings
+  real(wp) :: c_aslp_sw_tau      !! s, Rayleigh damping time scale
+  real(wp) :: c_aslp_sw_umin     !! m/s, minimum zonal mean wind for the wave propagation (also the floor of U_850 in the Froude blocking)
+  real(wp) :: c_aslp_sw_lateq    !! deg, no stationary wave SLP equatorward of this latitude
+  integer  :: n_aslp_sw          !! maximum zonal wavenumber
+  ! stationary waves: topographic forcing
+  logical  :: l_aslp_sw_topo     !! topographically forced stationary waves on/off
+  real(wp) :: c_aslp_sw_amp_topo !! SLP gain of the topographic response (x rho*f*psi)
+  real(wp) :: c_aslp_sw_h        !! m, scale height of the topographic vortex stretching
+  real(wp) :: c_aslp_sw_fr       !! Froude blocking factor (0 = off)
+  real(wp) :: c_aslp_sw_nbv      !! 1/s, Brunt-Vaisala frequency for the Froude blocking
+  ! stationary waves: transient-eddy forcing
+  logical  :: l_aslp_sw_eddy     !! transient-eddy forced stationary waves on/off
+  real(wp) :: c_aslp_sw_amp_eddy !! SLP gain of the transient-eddy response (x rho*f*psi)
+  real(wp) :: c_aslp_sw_eddy     !! s, coefficient of the transient-eddy vorticity flux, F = div(c*EKE'*grad qbar) (< 0 = up-gradient)
+  integer  :: i_aslp_sw_eke      !! EKE for the eddy forcing: 1 = model EKE (atm%eke), 2 = prescribed ERA5 all-band EKE climatology
 
   real(wp) :: zmax
   real(wp) :: dpc
   integer  :: i_dpc
   real(wp) :: dp_com
-  real(wp) :: dps_com
-  real(wp) :: ptopdyn
+  real(wp) :: p_top_adv      !! hPa, nominal pressure (1000 hPa*p/p0) of the top of the geostrophic and thermal wind advective mass fluxes
+  real(wp) :: p_top_ugb_eq   !! hPa, top of the geostrophic (ugb,vgb) mass flux at the equator, blended to p_top_adv with lat_top_ugb_eq
+  real(wp) :: lat_top_ugb_eq !! deg, e-folding latitude of the equatorial top of the geostrophic mass flux, exp(-(lat/lat_top_ugb_eq)**2)
 
   real(wp) :: hcld_base
   integer :: i_lw_cld
@@ -182,6 +189,9 @@ module atm_params
   integer  :: i_syn_diss   !! synoptic energy dissipation: 1 = (c_syn_3+c_syn_4*cda)*EKE^1.5, 2 = linear, (c_syn_3+c_syn_4*cda)*sqrt(syn_e0)*EKE
   real(wp) :: syn_e0       !! m2/s2, reference synoptic energy of the linear dissipation (i_syn_diss=2)
   real(wp) :: dz_syn_min   !! m, minimum depth of the layer over which the EKE production shear and stability are taken
+  integer  :: i_syn_prod   !! EKE production: 1 = Eady rate f/N*|dV_T/dz| of the thermal wind over p_syn_bot..p_syn_top, 2 = f/N*|V|/H with the wind at p_syn_top (H its height above the surface), 3 = geometric mean of 1 and 2
+  real(wp) :: p_syn_bot    !! p/ps, bottom level of the EKE production layer (shear and stability)
+  real(wp) :: p_syn_top    !! p/ps, top level of the EKE production layer, also the level of the wind for i_syn_prod=2,3 and of the wind advecting the EKE
   real(wp) :: c_eke_slope  !! sloping-boundary reduction of EKE production: x max(0,1-c_eke_slope*delta), delta = terrain slope / isentrope slope (0 = off)
   real(wp) :: L_eke_slope  !! m, e-folding scale of the Gaussian terrain smoothing for the EKE slope term (eddy scale; 0 = local grid slope)
   real(wp) :: c_syn_5      !! s, macro-diffusivity factor for the synoptic energy, K = c_syn_5*EKE
@@ -194,17 +204,19 @@ module atm_params
   logical  :: l_tau_stab
   real(wp) :: f_tau_Ri_unstab
   real(wp) :: f_tau_Ri_stab
-  real(wp) :: c_diff       !! s, macro-diffusivity factor, K = c_diff*EKE
-  real(wp) :: h_diff       !! m, e-folding height of the macro-diffusivity, K(z) = K*exp(-z/h_diff) (Branscome 1983); <=0 = vertically uniform
-  integer  :: i_hdiff_ref  !! reference height for h_diff: 1 = local (face) surface, 2 = sea level
-  real(wp) :: f_diff_wtr   !! factor on the EKE macro-diffusivity for water vapour (not dust/CO2), K_q = f_diff_wtr*K; 1 = same K as DSE
-  integer  :: i_diff_prof  !! vertical profile of the macro-diffusivity: 0 = exp(-z/h_diff) up to 0.2*p0, 1 = linear from 1 at the surface to 0 at the tropopause, 2 = as 1 but linear from 1 at sea level, 3 = uniform up to the tropopause
+  real(wp) :: c_diff_dse   !! s, macro-diffusivity factor for dry static energy, K_dse = c_diff_dse*EKE
+  real(wp) :: c_diff_wtr   !! s, macro-diffusivity factor for water vapour and the passive tracers (dust, CO2), K_wtr = c_diff_wtr*EKE
   real(wp) :: diff_stab   !! m2/s, uniform additional ZONAL macro-diffusivity (all tracers) for numerical stability of i_adv=2; 0 = off
+  real(wp) :: c_diff_slope   !! ratio of the eddy mixing slope to the isentropic slope in the meridional macro-diffusion (sloping mixing), 0 = off
+  real(wp) :: diff_slope_max !! maximum absolute eddy mixing slope (c_diff_slope x isentropic slope) of the sloping-mixing term
+  real(wp) :: p_top_diff     !! hPa, nominal pressure (1000 hPa*p/p0) of the top of the macro-diffusion, at all latitudes
+  real(wp) :: c_diff_depth   !! eddy depth of the macro-diffusion in units of the Charney depth h_C = a tan(lat) s_theta, 0 = off
+  real(wp) :: diff_depth_min !! m, minimum eddy depth c_diff_depth*h_C (subtropics/tropics, where h_C -> 0)
   integer :: i_adv         !! advection scheme: 1 = first order upstream (donor cell), 2 = flux corrected transport (Zalesak 1979)
   real(wp) :: c_filt_conv  !! strength [0..1] of the conservative high-order 2dx (Shapiro) filter applied to the convergences (convdse/convwtr) to suppress the grid-scale checkerboard; 0 = off
   integer :: nord_filt_conv !! order (selectivity) of the convergence 2dx filter; higher = more selective (spares resolved scales)
-  integer :: i_filt_conv_polar !! zonal Fourier filter of the convergences poleward of lat_filt_conv_polar (Arakawa-Lamb taper on the physical wavelength): 0 = off, 1 = on
-  real(wp) :: lat_filt_conv_polar !! deg, cutoff latitude of the polar convergence filter
+  real(wp) :: lat_filt_conv_polar !! deg, cutoff latitude of the zonal Fourier filter of the convergences and wcld (Arakawa-Lamb taper on the physical wavelength)
+  integer :: n_filt_polar !! power of the polar Fourier taper factor (the taper applied n times); 1 = Arakawa-Lamb
 
   logical  :: l_kata_wind
   real(wp) :: h_kata
@@ -256,6 +268,7 @@ module atm_params
   real(wp) :: c_trop_1
   real(wp) :: c_trop_2
   real(wp) :: c_trop_3
+  real(wp) :: c_gam_str
 
 
   real(wp) :: hpbl
@@ -385,7 +398,6 @@ contains
     call nml_read(filename,"atm_par","c_mmc_mt",c_mmc_mt)
     nsmooth_mtz = 1
     call nml_read(filename,"atm_par","nsmooth_mtz",nsmooth_mtz)
-    call nml_read(filename,"atm_par","c_uter_pol",c_uter_pol)
     call nml_read(filename,"atm_par","c_uter_eq",c_uter_eq)
     call nml_read(filename,"atm_par","i_mass_com",i_mass_com)
     call nml_read(filename,"atm_par","dps_com_topo",dps_com_topo)
@@ -409,22 +421,27 @@ contains
     call nml_read(filename,"atm_par","c_aslp_temp_dT",c_aslp_temp_dT)
     c_aslp_temp_wtau = 20._wp
     call nml_read(filename,"atm_par","c_aslp_temp_wtau",c_aslp_temp_wtau)
-    call nml_read(filename,"atm_par","l_aslp_topo",l_aslp_topo)
-    call nml_read(filename,"atm_par","c_aslp_sw_amp",c_aslp_sw_amp)
     call nml_read(filename,"atm_par","c_aslp_sw_tau",c_aslp_sw_tau)
     c_aslp_sw_tau = c_aslp_sw_tau * sec_day
-    call nml_read(filename,"atm_par","c_aslp_sw_h",c_aslp_sw_h)
     call nml_read(filename,"atm_par","c_aslp_sw_umin",c_aslp_sw_umin)
-    call nml_read(filename,"atm_par","c_aslp_sw_fr",c_aslp_sw_fr)
-    call nml_read(filename,"atm_par","c_aslp_sw_nbv",c_aslp_sw_nbv)
     call nml_read(filename,"atm_par","c_aslp_sw_lateq",c_aslp_sw_lateq)
     call nml_read(filename,"atm_par","n_aslp_sw",n_aslp_sw)
+    call nml_read(filename,"atm_par","l_aslp_sw_topo",l_aslp_sw_topo)
+    call nml_read(filename,"atm_par","c_aslp_sw_amp_topo",c_aslp_sw_amp_topo)
+    call nml_read(filename,"atm_par","c_aslp_sw_h",c_aslp_sw_h)
+    call nml_read(filename,"atm_par","c_aslp_sw_fr",c_aslp_sw_fr)
+    call nml_read(filename,"atm_par","c_aslp_sw_nbv",c_aslp_sw_nbv)
+    call nml_read(filename,"atm_par","l_aslp_sw_eddy",l_aslp_sw_eddy)
+    call nml_read(filename,"atm_par","c_aslp_sw_amp_eddy",c_aslp_sw_amp_eddy)
+    call nml_read(filename,"atm_par","c_aslp_sw_eddy",c_aslp_sw_eddy)
+    call nml_read(filename,"atm_par","i_aslp_sw_eke",i_aslp_sw_eke)
     call nml_read(filename,"atm_par","zmax",zmax)
     call nml_read(filename,"atm_par","dpc",dpc)
     call nml_read(filename,"atm_par","i_dpc",i_dpc)
     call nml_read(filename,"atm_par","dp_com",dp_com)
-    call nml_read(filename,"atm_par","dps_com",dps_com)
-    call nml_read(filename,"atm_par","ptopdyn",ptopdyn)
+    call nml_read(filename,"atm_par","p_top_adv",p_top_adv)
+    call nml_read(filename,"atm_par","p_top_ugb_eq",p_top_ugb_eq)
+    call nml_read(filename,"atm_par","lat_top_ugb_eq",lat_top_ugb_eq)
     call nml_read(filename,"atm_par","pbl",pbl)
     call nml_read(filename,"atm_par","c_gam_1",c_gam_1)
     call nml_read(filename,"atm_par","c_gam_2",c_gam_2)
@@ -505,6 +522,9 @@ contains
     call nml_read(filename,"atm_par","c_eke_slope",c_eke_slope)
     call nml_read(filename,"atm_par","L_eke_slope",L_eke_slope)
     call nml_read(filename,"atm_par","dz_syn_min",dz_syn_min)
+    call nml_read(filename,"atm_par","i_syn_prod",i_syn_prod)
+    call nml_read(filename,"atm_par","p_syn_bot",p_syn_bot)
+    call nml_read(filename,"atm_par","p_syn_top",p_syn_top)
     call nml_read(filename,"atm_par","syn_e0",syn_e0)
     call nml_read(filename,"atm_par","c_syn_5",c_syn_5)
     call nml_read(filename,"atm_par","c_syn_6",c_syn_6)
@@ -516,17 +536,23 @@ contains
     call nml_read(filename,"atm_par","l_tau_stab",l_tau_stab)
     call nml_read(filename,"atm_par","f_tau_Ri_unstab",f_tau_Ri_unstab)
     call nml_read(filename,"atm_par","f_tau_Ri_stab",f_tau_Ri_stab)
-    call nml_read(filename,"atm_par","c_diff",c_diff)
-    call nml_read(filename,"atm_par","h_diff",h_diff)
-    call nml_read(filename,"atm_par","i_hdiff_ref",i_hdiff_ref)
-    call nml_read(filename,"atm_par","i_diff_prof",i_diff_prof)
-    call nml_read(filename,"atm_par","f_diff_wtr",f_diff_wtr)
+    call nml_read(filename,"atm_par","c_diff_dse",c_diff_dse)
+    call nml_read(filename,"atm_par","c_diff_wtr",c_diff_wtr)
     call nml_read(filename,"atm_par","diff_stab",diff_stab)
+    c_diff_slope = 0._wp
+    call nml_read(filename,"atm_par","c_diff_slope",c_diff_slope)
+    diff_slope_max = 2.e-3_wp
+    call nml_read(filename,"atm_par","diff_slope_max",diff_slope_max)
+    call nml_read(filename,"atm_par","p_top_diff",p_top_diff)
+    c_diff_depth = 0._wp
+    call nml_read(filename,"atm_par","c_diff_depth",c_diff_depth)
+    diff_depth_min = 3000._wp
+    call nml_read(filename,"atm_par","diff_depth_min",diff_depth_min)
     call nml_read(filename,"atm_par","i_adv",i_adv)
     call nml_read(filename,"atm_par","c_filt_conv",c_filt_conv)
     call nml_read(filename,"atm_par","nord_filt_conv",nord_filt_conv)
-    call nml_read(filename,"atm_par","i_filt_conv_polar",i_filt_conv_polar)
     call nml_read(filename,"atm_par","lat_filt_conv_polar",lat_filt_conv_polar)
+    call nml_read(filename,"atm_par","n_filt_polar",n_filt_polar)
     call nml_read(filename,"atm_par","l_kata_wind",l_kata_wind)
     call nml_read(filename,"atm_par","h_kata",h_kata)
     call nml_read(filename,"atm_par","c_kata",c_kata)
@@ -577,6 +603,7 @@ contains
     call nml_read(filename,"atm_par","c_trop_1",c_trop_1)
     call nml_read(filename,"atm_par","c_trop_2",c_trop_2)
     call nml_read(filename,"atm_par","c_trop_3",c_trop_3)
+    call nml_read(filename,"atm_par","c_gam_str",c_gam_str)
     call nml_read(filename,"atm_par","l_dust",l_dust)
     call nml_read(filename,"atm_par","l_dust_rad",l_dust_rad)
     if (.not.flag_dust) then

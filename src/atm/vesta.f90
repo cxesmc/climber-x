@@ -203,12 +203,13 @@ contains
   ! and downward from the surface (hypso_column); z3/z3l (atm_grid) keep these heights for
   ! synop, zslp and the output. The level pressure p0*exp_zc in qsat and the layer mass
   ! dvol (= dp/g) do not depend on it, so A_trop and W_strat are mass integrals.
-  subroutine vesta(zsa, tam, gams, gamb, gamt, htrop, ram, hrm, dam, hdust, &
-      A_trop, W_strat, dtcol, t3, q3, tp, d3, ttrop)
+  subroutine vesta(zsa, zss, tam, gams, gamb, gamt, htrop, ram, hrm, dam, hdust, &
+      A_trop, W_strat, dtcol, t3, q3, tp, d3, ttrop, rzs)
 
     implicit none
 
     real(wp), intent(in ) :: zsa(:,:)
+    real(wp), intent(in ) :: zss(:,:)    !! zsa_smooth, the surface of the mountain torque
     real(wp), intent(in ) :: tam(:,:)
     real(wp), intent(in ) :: gams(:,:)
     real(wp), intent(in ) :: gamb(:,:)
@@ -227,16 +228,17 @@ contains
     real(wp), intent(out) :: tp(:,:,:)
     real(wp), intent(out) :: d3(:,:,:)
     real(wp), intent(out) :: ttrop(:,:)
+    real(wp), intent(out) :: rzs(:,:)    !! m/K, int_0^zss dz/T, T = t_prof (incl. the below-ground column)
 
     integer :: i, j, k
     logical :: flag_strat
     real(wp) :: z_sur, taml, htropl
     real(wp) :: gamsl, gambl, gamtl, z
     real(wp) :: t, rsur, hrml, rh, rh_unit, q, q_unit, qsat, A_l, W_l
-    real(wp) :: dvol, S_num, S_den
+    real(wp) :: dvol, S_num, S_den, zk
 
 
-    !$omp parallel do collapse(2) private(i,j,k,z_sur,taml,htropl,gamsl,gambl,gamtl,z,t,rsur,hrml,rh,rh_unit,q,q_unit,qsat,A_l,W_l,dvol,S_num,S_den,flag_strat)
+    !$omp parallel do collapse(2) private(i,j,k,z_sur,taml,htropl,gamsl,gambl,gamtl,z,t,rsur,hrml,rh,rh_unit,q,q_unit,qsat,A_l,W_l,dvol,S_num,S_den,flag_strat,zk)
     do j=1,jm
       do i=1,im
 
@@ -327,6 +329,16 @@ contains
 
         ttrop(i,j) = t
 
+        ! int_0^zss dz/T of the column, ln(slp/ps) = g/Rd*rzs: the surface pressure implied by slp and the column
+        ! through which the thermal wind is integrated from sea level (mountain torque in zslp)
+        rzs(i,j) = 0._wp
+        if (zss(i,j).gt.0._wp) then
+          do k=1,20
+            zk = (real(k,wp)-0.5_wp)*zss(i,j)/20._wp
+            rzs(i,j) = rzs(i,j) + zss(i,j)/20._wp/t_prof(z_sur, zk, taml, gamsl, gambl, gamtl, htropl, 1)
+          enddo
+        endif
+
       enddo
     enddo
     !$omp end parallel do
@@ -371,6 +383,13 @@ contains
       if (zk.lt.zs) then
         ! virtual temperature profile below surface
         t_prof = tam - gamb*(zk-zs) - (gamt-gamb)*(zk**2-zs**2)/(2._wp*hgamt) 
+        ! The surface layer is left out (a surface-bound feature, inversion or superadiabatic layer, not a property
+        ! of the air below): shift by (gamb-gams)*hgams, the offset between the free-troposphere branch continued
+        ! downward and the profile from tam, ramped in linearly over the depth hgams below the surface so that the
+        ! profile stays continuous at zs (equivalently: lapse rate 2*gamb-gams over zs-hgams..zs, gamb below).
+        ! Extending the surface layer downward instead put e.g. an ice sheet's inversion cold into the whole column
+        ! below it (15-20 K colder than the surrounding air at the same heights over Antarctica and Greenland).
+        t_prof = t_prof + (gamb-gams)*hgams*min(1._wp,(zs-zk)/hgams)
       else if (zk.gt.(zs+hgams)) then
         ! temperature profile above boundary layer
         t_prof = tam - gams*hgams - gamb*(zk-(zs+hgams)) - (gamt-gamb)*(zk**2-zs**2)/(2._wp*hgamt) 
@@ -486,7 +505,8 @@ contains
 
     ! Solves dz/dlnp = -Rd*T(z)/g with T = t_prof(z) exactly, from the surface, at pressure
     ! p0*exp(-zs/hatm) (the surface of the layer masses), upward to the levels above it and
-    ! downward, along the sub-surface extrapolation of t_prof, to those below it. Targets are
+    ! downward, along the sub-surface extrapolation of t_prof, to those below it (in two segments,
+    ! the ramp zs-hgams..zs and the gamb branch below it). Targets are
     ! the interfaces zl and the layer centres zc, i.e. ln(p/p0) = -zl/hatm and -zc/hatm.
     ! Within each segment of t_prof (0: below zs, 1: surface layer zs..zs+hgams, 2: free
     ! troposphere up to htrop) T is quadratic in z, T(z0+u) = T0 - (gam+2*qq*z0)*u - qq*u**2 with
@@ -511,7 +531,7 @@ contains
 
     integer :: k, n, nt
     real(wp) :: lnp_t(2*km+1), z_t(2*km+1), lnps, ttrop, qq, kz, zbl, ztr, lnp_bl, lnp_tr
-    real(wp) :: a0, b0, a1, b1, a2, b2, c, t_bl
+    real(wp) :: a0, b0, a1, b1, a2, b2, c, t_bl, a0b, b0b, zrb, lnp_rb, t_rb
     real(wp) :: a, b, z0, l0, dl, x, cc, sl
 
     kz = Rd/g
@@ -523,8 +543,15 @@ contains
     ttrop = t_prof(zs, htrop, tam, gams, gamb, gamt, htrop, 1)
 
     ! segments 0 (below ground) and 1 (surface layer), from the surface
+    ! (segment 0 is the ramp zs-hgams..zs with lapse rate 2*gamb-gams, segment 0b below it has gamb and starts
+    ! from the ramp's base, see t_prof)
     a0 = -kz*tam
-    b0 = kz*(gamb + 2._wp*qq*zs)
+    b0 = kz*(2._wp*gamb - gams + 2._wp*qq*zs)
+    zrb = zs - hgams
+    lnp_rb = lnps + ric_dl(a0, b0, c, zrb-zs)
+    t_rb = tam + (2._wp*gamb-gams)*hgams - qq*(zrb**2-zs**2)
+    a0b = -kz*t_rb
+    b0b = kz*(gamb + 2._wp*qq*zrb)
     a1 = a0
     b1 = kz*(gams + 2._wp*qq*zs)
     lnp_bl = lnps + ric_dl(a1, b1, c, zbl-zs)
@@ -544,7 +571,9 @@ contains
 
     !$omp simd private(a,b,z0,l0,dl,x,cc,sl)
     do n=1,nt
-      if (lnp_t(n).ge.lnps) then
+      if (lnp_t(n).ge.lnp_rb) then
+        a = a0b ; b = b0b ; z0 = zrb ; l0 = lnp_rb
+      else if (lnp_t(n).ge.lnps) then
         a = a0 ; b = b0 ; z0 = zs  ; l0 = lnps
       else if (lnp_t(n).ge.lnp_bl) then
         a = a1 ; b = b1 ; z0 = zs  ; l0 = lnps

@@ -86,6 +86,7 @@ module atm_def
       real(wp), allocatable, dimension(:,:,:) :: zs
       real(wp), allocatable, dimension(:,:) :: zsa
       real(wp), allocatable, dimension(:,:) :: zsa_smooth
+      real(wp), allocatable, dimension(:,:) :: rzs    !! m/K, int_0^zsa_smooth dz/T of the column (vesta), surface pressure of the mountain torque
       real(wp), allocatable, dimension(:,:) :: slope
       real(wp), allocatable, dimension(:,:) :: slope_x
       real(wp), allocatable, dimension(:,:) :: slope_y
@@ -189,7 +190,8 @@ module atm_def
       real(wp), allocatable, dimension(:,:,:) :: epsa
       real(wp), allocatable, dimension(:,:) :: aslp
       real(wp), allocatable, dimension(:,:) :: aslp_temp
-      real(wp), allocatable, dimension(:,:) :: aslp_topo
+      real(wp), allocatable, dimension(:,:) :: aslp_sw_topo   !! Pa, azonal SLP of the topographically forced stationary waves (before the tapers/filter/relaxation of aslp)
+      real(wp), allocatable, dimension(:,:) :: aslp_sw_eddy   !! Pa, azonal SLP of the stationary waves forced by the transient eddies (idem)
       real(wp), allocatable, dimension(:,:,:) :: aslp_temp_hcoef  !! Pa, harmonic coefficients of the aslp_temp seasonal climatology (mean, cos/sin pairs), used only if c_slp_clim_f<1
       real(wp), allocatable, dimension(:,:,:) :: aslp_temp_hacc   !! Pa, running projection of the current year's aslp_temp on the harmonics
       real(wp) :: aslp_temp_hnday  !! days accumulated in aslp_temp_hacc this year
@@ -220,12 +222,9 @@ module atm_def
       real(wp), allocatable, dimension(:,:,:) :: ua
       real(wp), allocatable, dimension(:,:,:) :: va
       real(wp), allocatable, dimension(:,:,:) :: u3
-      real(wp), allocatable, dimension(:,:,:) :: u3f    !! as u3, without the polar damping of the thermal wind, for the stationary waves
       real(wp), allocatable, dimension(:,:,:) :: v3
       real(wp), allocatable, dimension(:,:,:) :: uter
       real(wp), allocatable, dimension(:,:,:) :: vter
-      real(wp), allocatable, dimension(:,:,:) :: uterf
-      real(wp), allocatable, dimension(:,:,:) :: vterf
       real(wp), allocatable, dimension(:,:,:) :: fax
       real(wp), allocatable, dimension(:,:,:) :: faxo
       real(wp), allocatable, dimension(:,:,:) :: fay
@@ -304,13 +303,15 @@ module atm_def
       real(wp), allocatable, dimension(:,:) :: tsl
       real(wp), allocatable, dimension(:,:) :: tlay
 
-      real(wp), allocatable, dimension(:,:) :: eke
-      real(wp), allocatable, dimension(:,:) :: sam
+      real(wp), allocatable, dimension(:,:) :: eke_era_clim ! prescribed ERA5 all-band 1000-200 hPa EKE climatology (eke_all_int_ag), m2/s2
+      real(wp), allocatable, dimension(:,:) :: eke          ! eddy kinetic energy (prognostic, comparable to the vertically averaged reanalysis EKE), m2/s2
       real(wp), allocatable, dimension(:,:) :: synprod
       real(wp), allocatable, dimension(:,:,:) :: synsur
       real(wp), allocatable, dimension(:,:) :: cdif     
       real(wp), allocatable, dimension(:,:) :: diffx
       real(wp), allocatable, dimension(:,:) :: diffy
+      real(wp), allocatable, dimension(:,:) :: diffx_wtr   !! macro-diffusivity for water vapour, dust and CO2
+      real(wp), allocatable, dimension(:,:) :: diffy_wtr
 
     end type
 

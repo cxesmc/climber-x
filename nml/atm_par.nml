@@ -60,7 +60,7 @@
   c_mmc_had = 0.23              ! parameter for strength of Hadley cells
   c_mmc_q = 0.7                 ! exponent of the humidity scaling of the Hadley amplitude, used only if i_mmc_had=1
   q_mmc_ref = 0.0132            ! kg/kg, tropical boundary layer specific humidity at which the humidity scaling is unity, used only if i_mmc_had=1
-  c_mmc_fer = 0.05              ! parameter for strength of Ferrel cells
+  c_mmc_fer = 0.055             ! parameter for strength of Ferrel cells
   c_mmc_pol = 0.005             ! parameter for strength of Polar cells
   c_mmc_1 = 5.                  ! shape factor of the ITCZ displacement of the cell pattern, used only if i_mmc_geo=0
   i_mmc_geo = 2                 ! meridional cell geometry: 0 = whole pattern displaced towards the ITCZ, decaying as 1/(1+c_mmc_1*(fi-ficz)**2),
@@ -71,17 +71,17 @@
   i_mmc_itcz = 1                ! ITCZ position: 0 = c_mmc_2 x interhemispheric sea level temperature contrast,
                                 !                1 = c_mmc_efe x energy flux equator (efe output)
   c_mmc_efe = 0.85              ! ITCZ latitude per degree of energy flux equator, used only if i_mmc_itcz=1
-  c_mmc_dt0 = 64.0              ! deg, total Hadley width at the reference tropical H*Delta_v (hdv_mmc_ref)
+  c_mmc_dt0 = 66.0              ! deg, total Hadley width at the reference tropical H*Delta_v (hdv_mmc_ref)
   c_mmc_dt1 = 0.18              ! exponent of the Held (2000) supercriticality scaling of the Hadley width (tropopause height x bulk dry stability)
   hdv_mmc_ref = 2390.           ! m, tropical H*Delta_v at which the supercriticality scaling is unity
-  c_mmc_mt = 0.5                ! weight of the mountain torque [p_s dz_s/dx] in the lower-branch momentum budget: only f*M - MT is
+  c_mmc_mt = 1.0                ! weight of the mountain torque [p_s dz_s/dx] in the lower-branch momentum budget: only f*M - MT is
                                 ! balanced by friction and builds the zonal mean SLP; 0 = all of f*M by friction
   nsmooth_mtz = 1               ! passes of the meridional 1-2-1 smoothing of the zonal mean mountain torque before it enters the zonal SLP (0 = off)
   pbl = 0.85                    ! relative pressure (p/ps) of the PBL top, uniform in latitude
   i_dpc = 1                     ! layer below the tropopause in which the PBL ageostrophic wind is compensated:
                                 ! 0 = slab of relative pressure depth dpc
                                 ! 1 = fraction dpc of the troposphere in pressure, from sea level to the zonal mean tropopause
-  dpc = 0.5                     ! pressure difference over which PBL ageostropic wind is compensated at the top of troposphere
+  dpc = 0.3                     ! pressure difference over which PBL ageostropic wind is compensated at the top of troposphere
 
   !-----------------------------------------------------------
   ! sea level pressure parameters
@@ -98,20 +98,30 @@
   c_slp_clim_tau = 5.           ! years, averaging time of the aslp_temp climatology (cumulative mean over the first years), used only if c_slp_clim_f<1
   n_slp_clim_harm = 4           ! number of annual harmonics of the aslp_temp climatology, used only if c_slp_clim_f<1
   l_aslp_temp_adv = T           ! displace the temperature-related azonal sea level pressure upstream of the sea level temperature anomaly?
-  c_aslp_temp_tau = 2.0         ! days, relaxation time scale for the upstream displacement of the temperature-related azonal sea level pressure
+  c_aslp_temp_tau = 1.5         ! days, relaxation time scale for the upstream displacement of the temperature-related azonal sea level pressure
   c_aslp_temp_dT = 2.           ! K, land contrast weighting of the upstream shift: tau = c_aslp_temp_tau*min(1,max(0,-C/c_aslp_temp_dT)), C = land-mean
                                 !   azonal sea level temperature (tsl) of the row (shift only where/when continents are colder than the zonal mean; 0 = constant tau)
   c_aslp_temp_wtau = 20.        ! days, relaxation time of the land contrast C, used only if c_aslp_temp_dT>0
-  l_aslp_topo = T               ! include effect of stationary topographic waves on sea level pressure? Linear barotropic vorticity equation
-                                ! about the zonal mean ~300 hPa wind, coupled in latitude (one tridiagonal solve per zonal wavenumber), forced by the ~850 hPa zonal mean flow over zsa
-  c_aslp_sw_amp = 1.5           ! scaling of the sea level pressure response to the ~300 hPa height anomaly (x ra*g), used only if l_aslp_topo==T
-  c_aslp_sw_tau = 4.            ! days, Rayleigh damping time scale of the stationary waves, used only if l_aslp_topo==T
-  c_aslp_sw_h = 8000.           ! m, scale height of the topographic vortex stretching, used only if l_aslp_topo==T
-  c_aslp_sw_umin = 2.           ! m/s, minimum zonal mean wind for the wave propagation (critical lines), used only if l_aslp_topo==T
-  c_aslp_sw_fr = 2.             ! Froude blocking of the topographic forcing, h_eff = h0 tanh(h/h0), h0 = c_aslp_sw_fr*max(|U_850|,c_aslp_sw_umin)/c_aslp_sw_nbv (0 = off, linear in h), used only if l_aslp_topo==T
+  ! stationary planetary waves (linear barotropic vorticity equation about the zonal mean ~300 hPa wind, coupled in latitude, one tridiagonal
+  ! solve per zonal wavenumber). Two forcings, each solved separately with the same operator: the topography (aslp_sw_topo) and the
+  ! transient-eddy vorticity flux (aslp_sw_eddy). Solver parameters, shared by both forcings:
+  c_aslp_sw_tau = 4.            ! days, Rayleigh damping time scale of the stationary waves
+  c_aslp_sw_umin = 2.           ! m/s, minimum zonal mean wind for the wave propagation (critical lines), also the floor of |U_850| in the Froude blocking
+  c_aslp_sw_lateq = 20.         ! deg, no stationary wave sea level pressure equatorward of this latitude
+  n_aslp_sw = 12                ! maximum zonal wavenumber of the stationary waves
+  ! topographic forcing, F = -(U_850 f/H) (1/(a cos)) d(h_eff)/dlambda, by the ~850 hPa zonal mean flow over zsa
+  l_aslp_sw_topo = T            ! include the topographically forced stationary waves in the azonal sea level pressure?
+  c_aslp_sw_amp_topo = 1.0      ! scaling of the sea level pressure response to the topographic ~300 hPa height anomaly (x ra*g)
+  c_aslp_sw_h = 8000.           ! m, scale height of the topographic vortex stretching
+  c_aslp_sw_fr = 2.             ! Froude blocking of the topographic forcing, h_eff = h0 tanh(h/h0), h0 = c_aslp_sw_fr*max(|U_850|,c_aslp_sw_umin)/c_aslp_sw_nbv (0 = off, linear in h)
   c_aslp_sw_nbv = 0.01          ! 1/s, Brunt-Vaisala frequency of the low-level flow for the Froude blocking, used only if c_aslp_sw_fr>0
-  c_aslp_sw_lateq = 20.         ! deg, no stationary wave sea level pressure equatorward of this latitude, used only if l_aslp_topo==T
-  n_aslp_sw = 12                ! maximum zonal wavenumber of the stationary waves, used only if l_aslp_topo==T
+  ! transient-eddy forcing, F = (1/(a cos)) d/dphi [cos * c_aslp_sw_eddy*EKE' * q_y], EKE' = azonal EKE, q_y = zonal mean absolute vorticity gradient
+  l_aslp_sw_eddy = T            ! include the stationary waves forced by the transient-eddy vorticity flux in the azonal sea level pressure?
+  c_aslp_sw_amp_eddy = 1.0      ! scaling of the sea level pressure response to the transient-eddy ~300 hPa height anomaly (x ra*g)
+  c_aslp_sw_eddy = -2.5e4       ! s, eddy vorticity flux coefficient (< 0 = up-gradient, transients reinforcing the waves). Least-squares fit of the
+                                ! closure with the ERA5 all-band 1000-200 hPa EKE (eke_all_int_ag) to the ERA5 300 hPa eddy vorticity forcing
+                                ! (analysis/sw_rws_offline.jl); at amp 1.5 the NH 45-70N amplitude matches ERA, the SO 45-70S is ~half
+  i_aslp_sw_eke = 1             ! EKE used for the eddy forcing: 1 = model EKE (interactive), 2 = prescribed ERA5 all-band EKE climatology (eke_all_int_ag)
 
   !-----------------------------------------------------------
   ! additional dynamics parameters 
@@ -120,29 +130,25 @@
                                 ! 0 = the whole residual in a slab of depth dp_com below the tropopause
                                 ! 1 = as 0, but the topographic part V.grad(p_s) corrected separately, with its own flux potential, 
                                 !     in a terrain following band of depth dp_com_topo starting dps_com_topo above the local surface (top capped at the tropopause)
-                                ! 2 = the whole residual as one correction, the same wind at every height of a terrain following band
-                                !     of depth dp_com starting dps_com above the local surface (top capped at the tropopause)
-                                !     With dps_com=0, dp_com=1 this is the smallest 3-D correction that closes every column, 
-                                !     the fast-adjustment limit of a prognostic surface pressure, and neutral for the column heat and moisture budgets
-  dps_com = 0.                  ! depth above the local surface kept free of the column mass correction (i_mass_com=2)
-  dp_com = 0.1                  ! depth of the slab below the tropopause (i_mass_com=0,1), or of the terrain following band (i_mass_com=2), for the column mass correction
+  dp_com = 0.1                  ! depth of the slab below the tropopause for the column mass correction
   dps_com_topo = 0.1            ! depth above the local surface kept free of the topographic correction (i_mass_com=1)
   dp_com_topo = 1.0             ! depth of the terrain following band of the topographic correction, top capped at the tropopause (i_mass_com=1); 1 = up to the tropopause
-  ptopdyn = 0.25                ! pressure level (p/p0) above which the geostrophic (ugb,vgb) and thermal (uter,vter) winds are disregarded in the advective mass fluxes
-  c_uter_pol = 3.               ! polar damping of the thermal wind, min(1,c*cos(lat)**2), also used for the 500 hPa zonal mean wind of the upstream displacement of aslp_temp
-  c_uter_eq = 3.                ! parameter for equatorial damping of thermal wind
+  p_top_adv = 250.              ! hPa, nominal pressure (1000 hPa*p/p0) above which the geostrophic (ugb,vgb) and thermal (uter,vter) winds are disregarded in the advective mass fluxes
+  p_top_ugb_eq = 700.           ! hPa, top of the geostrophic (ugb,vgb) mass flux at the equator; = p_top_adv for no equatorial change
+  lat_top_ugb_eq = 10.          ! deg, e-folding latitude of the blend from p_top_ugb_eq (equator) to p_top_adv, exp(-(lat/lat_top_ugb_eq)**2)
+  c_uter_eq = 5.                ! parameter for equatorial damping of thermal wind
   l_kata_wind = T               ! katabatic winds: inversion-layer slab with Coriolis (Ball 1960, Mahrt 1982), V_k = F/(r+if), r = cd0a*W/h_kata,
                                 !     buoyancy from the Ball deficit c_kata*(gamb-gams)*hgams*(1-h_kata/(2 hgams)), unclipped slope, cells with land only
   h_kata = 100.                 ! m, surface layer thickness for katabatic winds, used only if l_kata_wind
   c_kata = 0.5                  ! factor on the Ball temperature deficit, used only if l_kata_wind
-  l_kata_upw = T                ! force on cell faces with the Ball deficit of the upslope cell (F = T-point slope with the local deficit), used only if l_kata_wind
+  l_kata_upw = F                ! force on cell faces with the Ball deficit of the upslope cell (F = T-point slope with the local deficit), used only if l_kata_wind
 
   !-----------------------------------------------------------
   ! lapse rate parameters
   !-----------------------------------------------------------
-  c_gam_1 = 4.25e-3             ! K/m, background lapse rate
+  c_gam_1 = 4.5e-3              ! K/m, background lapse rate
   c_gam_2 = 0.055               ! K/m, moisture dependence of lapse rate
-  c_gam_3 = 7.46e-3             ! K/m, increase on background lapse rate at top of troposphere
+  c_gam_3 = 6.4e-3              ! K/m, increase on background lapse rate at top of troposphere
   gams_min = -7.5e-3            ! K/m, surface lapse rate in the strongly stable limit
   dgams = 2.0e-3                ! K/m, unstable limit of gams = gamb + dgams*(f_ocn+f_lnd)
   sh_gams_pos = 3.              ! W/m2, sensible heat flux scale over which the surface layer changes regime (unstable side)
@@ -163,6 +169,8 @@
   c_trop_1 = 100.               ! m3/W
   c_trop_2 = 26.                ! W/m2
   c_trop_3 = 0.85               ! 
+  c_gam_str = 3.e-3             ! K/m, temperature increase with height above the tropopause in the LW column, in the Hadley (BDC
+                                !   upwelling) region: weight 1/(1+((lat-had_fi)/(had_width/2))^8); 0 = isothermal at ttrop
 
   !-----------------------------------------------------------
   ! relative humidity height scale parameters
@@ -182,19 +190,24 @@
   !-----------------------------------------------------------
   ! synoptic kinetic energy parameteres
   !-----------------------------------------------------------
-  c_syn_1 = 3e-4                ! m2/s2/s, background synoptic energy production rate
-  c_syn_2 = 1.3e2               ! m2/s2, synoptic energy production parameter
-  c_syn_3 = 8.e-7               ! 1/m, background synoptic energy dissipation rate
-  c_syn_4 = 1.e-4               ! 1/m, synoptic energy dissipation parameter
-  i_syn_diss = 2                ! synoptic energy dissipation: 1 = (c_syn_3+c_syn_4*cda)*sam^1.5 (steady state sam ~ prod^(2/3)),
-                                ! 2 = linear, (c_syn_3+c_syn_4*cda)*sqrt(syn_e0)*sam, ~1 day damping time (steady state sam ~ prod)
-  syn_e0 = 140.                 ! m2/s2, reference synoptic energy of the linear dissipation, used only if i_syn_diss==2
-  dz_syn_min = 1500.            ! m, EKE production shear and stability from max(z850, zsa+hgams) to max(z500, that + dz_syn_min), interpolated in height
+  c_syn_1 = 9.5e-5              ! m2/s2/s, background EKE production rate
+  c_syn_2 = 64.                 ! m2/s2, EKE production parameter, production = c_syn_1 + c_syn_2*growth rate (i_syn_prod)
+  c_syn_3 = 1.1e-6              ! 1/m, background EKE dissipation parameter
+  c_syn_4 = 1.4e-4              ! 1/m, EKE dissipation parameter for the surface drag (x cda)
+  i_syn_diss = 2                ! EKE dissipation: 1 = (c_syn_3+c_syn_4*cda)*EKE^1.5 (steady state EKE ~ prod^(2/3)),
+                                ! 2 = linear, (c_syn_3+c_syn_4*cda)*sqrt(syn_e0)*EKE, ~1 day damping time (steady state EKE ~ prod)
+  syn_e0 = 54.55                ! m2/s2, reference EKE of the linear dissipation, used only if i_syn_diss==2
+  dz_syn_min = 1500.            ! m, EKE production shear and stability from max(z(p_syn_bot), zsa+hgams) to max(z(p_syn_top), that + dz_syn_min), interpolated in height
+  i_syn_prod = 3                ! EKE production growth rate: 1 = Eady rate f/N*|dV_T/dz| of the thermal wind over p_syn_bot..p_syn_top,
+                                ! 2 = f/N*|V|/H, wind at p_syn_top as the shear over its height H above the surface (N over the same layer as 1),
+                                ! 3 = sqrt(1*2), geometric mean of the two shears
+  p_syn_bot = 0.7               ! p/ps, bottom level of the EKE production layer
+  p_syn_top = 0.5               ! p/ps, top level of the EKE production layer, also the level of the wind for i_syn_prod=2,3 and of the wind advecting the EKE
   c_eke_slope = 1.              ! sloping-boundary stabilisation of EKE production (Blumsack and Gierasch 1972): production x max(0,1-c_eke_slope*delta), delta = terrain slope toward the cold side over the isentrope slope f*dudz over N2; 0 = off, 1 = linear Eady theory
   L_eke_slope = 1.e6            ! m, e-folding scale of a Gaussian smoothing of the terrain before the slope is taken (slope felt over the eddy scale, ~deformation radius 1e6 m); 0 = local grid slope
-  c_syn_5 = 1.e4                ! s, macro-diffusivity factor for the synoptic energy, K = c_syn_5*EKE (fixed eddy time scale)
-  c_syn_6 = 0.75                ! scaling from synoptic kinetic energy to synoptic wind
-  c_syn_7 = 1.6e-3              ! scaling for synoptic vertical velocity at ~700 hPa, wsyn = c_syn_7*sqrt(sam)*S(lat).
+  c_syn_5 = 2.e4                ! s, macro-diffusivity factor for the EKE itself, K = c_syn_5*EKE (fixed eddy time scale)
+  c_syn_6 = 0.95                ! scaling from EKE to synoptic surface wind, synsur = c_syn_6*sqrt(EKE)*epsa 
+  c_syn_7 = 2.0e-3              ! scaling for synoptic vertical velocity at ~700 hPa, wsyn = c_syn_7*sqrt(EKE)*S(lat)
   windmin = 5.                  ! m/s, minimum wind speed over the ocean
   synsurmin = 1.                ! m/s, minimum synoptic wind speed 
   tau_fac = 1.0                 ! scaling factor on the surface wind stress taux/tauy
@@ -202,41 +215,44 @@
   l_tau_stab = T                ! stability dependence of the momentum drag in the wind stress, BATS bulk Richardson factor as for the ocean heat/moisture exchange (sic i_cd_ocn=2)
   f_tau_Ri_unstab = 10.         ! Richardson number factor for unstable stratification, cd*(1-f*Ri), used only if l_tau_stab
   f_tau_Ri_stab = 0.            ! Richardson number factor for stable stratification, cd/(1+f*Ri), used only if l_tau_stab
-  c_diff = 2.e4                 ! s, macro-diffusivity factor (energy, water, dust), K = c_diff*EKE (Caballero and Hanley 2012)
-  h_diff = 3000.                ! m, e-folding height of the macro-diffusivity, K(z) = K*exp(-z/h_diff) (Branscome 1983 vertical structure of the baroclinic eddy flux)
-                                ! <=0 = vertically uniform.
-  i_hdiff_ref = 2               ! height reference for h_diff:
-                                ! 1 = height above the local surface
-                                ! 2 = height above sea level
-  f_diff_wtr = 1.5              ! factor on the EKE macro-diffusivity for water vapour, K_q = f_diff_wtr*K (dust, CO2 and diff_stab unchanged)
-  i_diff_prof = 3               ! vertical profile of the macro-diffusivity K(z):
-                                ! 0 = K*exp(-z/h_diff) (h_diff, i_hdiff_ref), diffusion up to 0.2*p0
-                                ! 1 = K*max(0,1-(z-z_s)/(z_t-z_s)), linear from 1 at the surface to 0 at the tropopause htrop,
-                                !     z hypsometric heights of the pressure layers (only a rise of the tropopause in pressure deepens it);
-                                !     h_diff and i_hdiff_ref unused; ERA-Interim fits want c_LE/c_DSE ~1.8 with this profile
-                                ! 2 = K*max(0,1-z/z_t), as 1 but linear from 1 at sea level (z above sea level), so K at the ground
-                                !     decreases with surface elevation (like 0 with i_hdiff_ref=2); layers below the surface carry no weight
-                                ! 3 = K uniform from the surface up to the tropopause htrop, 0 above (h_diff and i_hdiff_ref unused)
-  diff_stab = 3.e6              ! m2/s, additional ZONAL macro-diffusivity of all tracers (energy, water, dust, CO2), uniform in latitude,
-                                ! added to c_diff*EKE with the same vertical profile; needed for numerical stability with i_adv=2
-                                ! (suppresses the tropical-land ~3-day and E Asia modes). 0 = off.
+  c_diff_dse = 4.5e4            ! s, macro-diffusivity factor for dry static energy, K_dse = c_diff_dse*EKE (Caballero and Hanley 2012),
+                                ! uniform in the vertical from the surface up to p_top_diff, 0 above
+  c_diff_wtr = 3.0e4            ! s, macro-diffusivity factor for water vapour and the passive tracers (dust, CO2), K_wtr = c_diff_wtr*EKE
+                                !   (moisture mixes along isentropes like a passive tracer; diff_stab is added to both)
+  c_diff_slope = 0.5            ! sloping eddy mixing in the macro-diffusion (meridional and zonal): eddies exchange parcels along a slope
+                                ! c_diff_slope x the isentropic slope s = -(dtheta/dy)/(dtheta/dz) (Eady wedge, ~0.5; s_x in x), so the meridional
+                                ! flux of each layer tracer X is -K*(dX/dy + c_diff_slope*s*dX/dz)
+                                ! with one K, i.e. c_diff_wtr ~ c_diff_dse. 0 = off (flux along pressure surfaces only)
+  diff_slope_max = 2.e-3        ! maximum absolute eddy mixing slope of the c_diff_slope term (no cross term where dtheta/dz < 1e-3 K/m)
+  p_top_diff = 100.             ! hPa, nominal pressure (1000 hPa*p/p0) of the top of the macro-diffusion 
+  c_diff_depth = 1.             ! eddy depth of the macro-diffusion in units of the Charney depth h_C = f^2 Lambda/(beta N^2) = a tan(lat) s_theta:
+                                ! K uniform below c_diff_depth*h_C, linear to 0 at twice that height above the surface (all tracers; moisture,
+                                ! below ~3 km, hardly feels it). ERA5 with c_diff_slope 0.5: 1 is best (kdse_conversion_physics.jl Part 7). 0 = off
+  diff_depth_min = 3000.        ! m, minimum eddy depth (subtropics and tropics, where h_C -> 0), used only if c_diff_depth > 0
 
   !-----------------------------------------------------------
-  ! advection, diffusion and stability parameters 
+  ! advection
   !-----------------------------------------------------------
   i_adv = 2                     ! advection scheme:
                                 ! 1 = first order upstream 
                                 ! 2 = flux corrected transport (Zalesak 1979)
+
+  !-----------------------------------------------------------
+  ! advection, diffusion and stability parameters 
+  !-----------------------------------------------------------
   c_filt_conv = 1.0             ! strength [0..1] of conservative high-order 2dx filter on advective convergences (convdse/convwtr/convdst) to suppress grid-scale checkerboard; 0 = off
   nord_filt_conv = 2            ! order (selectivity) of the convergence 2dx filter
-  i_filt_conv_polar = 1         ! zonal Fourier filter of the convergences poleward of lat_filt_conv_polar, wavenumber m damped by min(1, cos(lat)/(cos(lat_c)*sin(pi*m/im))) (Arakawa-Lamb): 0 = off, 1 = on
-                                !   removes the polar zonal Courant limit of the advection (replaced the polar zonal sub-cycling; without either the 87.5N row crashes in year 1)
-  lat_filt_conv_polar = 60.     ! deg, cutoff latitude of the polar convergence filter
+  lat_filt_conv_polar = 60.     ! deg, cutoff latitude of the zonal Fourier filter (always on) of the convergences and of the cloud-level vertical velocity wcld:
+                                !   wavenumber m damped by min(1, cos(lat)/(cos(lat_c)*sin(pi*m/im)))**n_filt_polar (Arakawa-Lamb); removes the polar zonal
+                                !   Courant limit of the advection (replaced the polar zonal sub-cycling; without either the 87.5N row crashes in year 1)
+  n_filt_polar = 2              ! power of the polar taper factor (= the taper applied n times): waves up to the cutoff scale are kept as with 1,
+                                !   shorter ones are damped as min(1,r/sin(pi*m/im))**n, so the extra damping grows towards the pole
+  diff_stab = 3.e6              ! m2/s, additional ZONAL macro-diffusivity of all tracers, uniform in latitude, needed for numerical stability 
 
   !-----------------------------------------------------------
   ! cloud fraction parameters
   !-----------------------------------------------------------
-  c_cld_1 = 0.523               !
+  c_cld_1 = 0.54                !
   c_cld_2 = 0.54                !
   c_cld_3 = 160.                ! 1/(m/s), sensitivity of fweff=tanh(c_cld_3*weff) to the effective vertical velocity.
   c_cld_4 = 1.5                 !

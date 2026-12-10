@@ -27,13 +27,14 @@
 module adifa_mod
 
   use atm_params, only : wp
-  use atm_params, only : f_diff_wtr, diff_stab
-  use atm_params, only : cp
+  use atm_params, only : diff_stab, c_diff_slope, diff_slope_max
+  use atm_params, only : cp, Rd
   use atm_params, only : tstep
   use atm_params, only : l_dust, i_adv
   use atm_params, only : l_write_timer
   use atm_grid, only : im, imc, jm, jmc, km, kdif_top
-  use atm_grid, only : dplt, dplx, dply, dplx_dif, dply_dif, dy, dxt, dxu, sqr
+  use atm_grid, only : dplt, dplx, dply, dplx_dif, dply_dif, dplx_dif0, dy, dxt, dxu, sqr
+  use atm_grid, only : pl, z3l
   use adv_fct_mod, only : fct_level, fct_diag_add
   !$ use omp_lib
 
@@ -57,7 +58,7 @@ contains
   !              :  water and dust
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine adifa(fax, fay, fax_psi, fay_psi, fax_psi_topo, fay_psi_topo, &
-    tp, q3, d3, cam, diffx, diffy, &
+    tp, t3, q3, d3, cam, diffx, diffy, diffx_wtr, diffy_wtr, &
     convdse, convwtr_adv, convdst, convco2, faxdse, faxwtr, faxdst, faxco2, faydse, faywtr, faydst, fayco2, &
     fdxdse, fdxwtr, fdxdst, fdxco2, fdydse, fdywtr, fdydst, fdyco2, &
     convdse_psi, convdse_psi_topo)
@@ -72,11 +73,14 @@ contains
     real(wp), intent(in   ) :: fax_psi_topo(:,:,:)
     real(wp), intent(in   ) :: fay_psi_topo(:,:,:)
     real(wp), intent(in   ) :: tp(:,:,:)
+    real(wp), intent(in   ) :: t3(:,:,:)   ! layer temperature, for the isentropic slope of the sloping-mixing term
     real(wp), intent(in   ) :: q3(:,:,:)
     real(wp), intent(in   ) :: d3(:,:,:)
     real(wp), intent(in   ) :: cam(:,:)
     real(wp), intent(in   ) :: diffx(:,:)
     real(wp), intent(in   ) :: diffy(:,:)
+    real(wp), intent(in   ) :: diffx_wtr(:,:)   ! water vapour, dust and CO2
+    real(wp), intent(in   ) :: diffy_wtr(:,:)
     
     real(wp), intent(inout) :: convdse(:,:)
     real(wp), intent(inout) :: convwtr_adv(:,:)   ! advective moisture convergence
@@ -123,6 +127,11 @@ contains
     ! tropospheric mass weighted mean of tp, the reference the parts are measured against
     real(wp), dimension(im,jm) :: tp_col
     real(wp), dimension(im,jmc) :: faydse_psi, faydse_psi_topo
+    ! sloping eddy mixing (c_diff_slope > 0)
+    real(wp), parameter :: thz_min = 1.e-3_wp   ! K/m, no cross term in near-neutral (or unstable) layers
+    real(wp) :: pfac(km)                         ! (p/p0)^-kappa of the layer mid pressures, theta = t3*pfac
+    real(wp) :: sl, dzf, thz, thy, thx
+    integer :: klo, kup
 
 
     !-----------------------------------
@@ -205,7 +214,12 @@ contains
     endif
 
 
+    do k=1,km
+      pfac(k) = (0.5_wp*(pl(k)+pl(k+1)))**(-Rd/cp)
+    enddo
+
     !$omp parallel do collapse(2) private(i, j, k, imi, jmi, tpup, qup, dup, cup, dpl_x, dpl_y, kx) &
+    !$omp private (sl, dzf, thz, thy, thx, klo, kup) &
     !$omp private (tp_ijk, tp_i1jk, tp_ij1k, q3_ijk, q3_i1jk, q3_ij1k, d3_ijk, d3_i1jk, d3_ij1k, c3_ij, c3_i1j, c3_ij1, fax_ijk, fay_ijk) &
     !$omp private (ipl, cmass, ctp, m_k) 
     do j=1,jm
@@ -345,26 +359,94 @@ contains
           ! diffusive fluxes
           !-----------------------------------
 
-          if (k.le.kdif_top) then   ! km-2 (0.2*p0) for i_diff_prof=0, km-1 for i_diff_prof=1,2,3 (profile ends at the tropopause)
+          if (k.le.kdif_top) then   ! up to the layer holding p_top_diff
 
             !-----------------------------------
-            ! zonal diffusive fluxes; the face mass carries the vertical profile of the diffusivity (h_diff).
-            ! zonal diffusivity = EKE macro-diffusivity diffx + uniform numerical-stabilisation diffusivity diff_stab
+            ! zonal diffusive fluxes; the face mass carries the vertical profile of the diffusivity.
+            ! zonal diffusivity = EKE macro-diffusivity diffx + uniform numerical-stabilisation diffusivity diff_stab.
+            ! The eddy-depth weights (c_diff_depth) apply to the EKE part only: diff_stab is numerical, not eddy
+            ! mixing, and acts over the full diffused column (dplx_dif0); weighting it too removed the damping
+            ! above ~6 km in the tropics (diff_depth_min) and let a 30-day warm-pool oscillation grow.
             dpl_x = dplx_dif(i,j,k)
-            kx = diffx(i,j)+diff_stab
-            fdxdse(i,j) = fdxdse(i,j) + kx*dy*dpl_x*(tp_i1jk-tp_ijk)/dxt(j) ! m2/s * K * kg/m2 = kg/s * K
-            ! water vapour: EKE part of the diffusivity scaled by f_diff_wtr (moisture mixes along isentropes, K_q > K_s)
-            fdxwtr(i,j) = fdxwtr(i,j) + (f_diff_wtr*diffx(i,j)+diff_stab)*dy*dpl_x*(q3_i1jk-q3_ijk)/dxt(j)
-            fdxdst(i,j) = fdxdst(i,j) + kx*dy*dpl_x*(d3_i1jk-d3_ijk)/dxt(j)
-            fdxco2(i,j) = fdxco2(i,j) + kx*dy*dpl_x*(c3_i1j-c3_ij)/dxt(j)
+            kx = diffx(i,j)*dpl_x+diff_stab*dplx_dif0(i,j,k)   ! m2/s * kg/m2
+            fdxdse(i,j) = fdxdse(i,j) + kx*dy*(tp_i1jk-tp_ijk)/dxt(j) ! m2/s * K * kg/m2 = kg/s * K
+            ! water vapour, dust and CO2: their own EKE diffusivity (c_diff_wtr; moisture mixes along isentropes like a passive tracer)
+            kx = diffx_wtr(i,j)*dpl_x+diff_stab*dplx_dif0(i,j,k)
+            fdxwtr(i,j) = fdxwtr(i,j) + kx*dy*(q3_i1jk-q3_ijk)/dxt(j)
+            fdxdst(i,j) = fdxdst(i,j) + kx*dy*(d3_i1jk-d3_ijk)/dxt(j)
+            fdxco2(i,j) = fdxco2(i,j) + kx*dy*(c3_i1j-c3_ij)/dxt(j)
 
             !-----------------------------------
             ! meridional diffusive fluxes
             dpl_y = dply_dif(i,j,k)
             fdydse(i,j) = fdydse(i,j) + diffy(i,j)*dxu(j)*dpl_y*(tp_ijk-tp_ij1k)/dy
-            fdywtr(i,j) = fdywtr(i,j) + f_diff_wtr*diffy(i,j)*dxu(j)*dpl_y*(q3_ijk-q3_ij1k)/dy
-            fdydst(i,j) = fdydst(i,j) + diffy(i,j)*dxu(j)*dpl_y*(d3_ijk-d3_ij1k)/dy
-            fdyco2(i,j) = fdyco2(i,j) + diffy(i,j)*dxu(j)*dpl_y*(c3_ij-c3_ij1)/dy
+            fdywtr(i,j) = fdywtr(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*(q3_ijk-q3_ij1k)/dy
+            fdydst(i,j) = fdydst(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*(d3_ijk-d3_ij1k)/dy
+            fdyco2(i,j) = fdyco2(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*(c3_ij-c3_ij1)/dy
+
+            !-----------------------------------
+            ! sloping eddy mixing: baroclinic eddies exchange parcels along a slope c_diff_slope times
+            ! the isentropic slope s = -(dtheta/dy)/(dtheta/dz) (about half of it, Eady wedge), so the
+            ! layer flux is -K*(dX/dy + c_diff_slope*s*dX/dz) instead of -K*dX/dy along the pressure
+            ! surface. It reduces the heat flux (dDSE/dz > 0) and enhances the moisture flux (dq/dz < 0)
+            ! (ERA5: analysis/era5_eke/kdse_conversion_physics.jl). Meridional (here) and zonal (below)
+            ! fluxes of the layered tracers, EKE part of the diffusivity only (not diff_stab); CO2 is
+            ! uniform in the column. The vertical eddy flux of the rotated tensor redistributes within
+            ! the column only and is not needed for the column budget.
+            ! Vertical derivatives: centred between the layers below and above, mean of the two
+            ! columns of the face; one-sided where the layer below is under the face surface.
+            if (c_diff_slope.gt.0._wp .and. dpl_y.gt.0._wp .and. j.gt.1) then
+              kup = min(k+1,km)   ! k = km only if p_top_diff lies in the top layer
+              klo = k
+              if (k.gt.1) then
+                if (dply_dif(i,j,k-1).gt.0._wp) klo = k-1
+              endif
+              if (kup.eq.klo) klo = k-1
+              dzf = 0.25_wp*(z3l(i,j,kup)+z3l(i,j,kup+1)+z3l(i,jmi,kup)+z3l(i,jmi,kup+1) &
+                            -z3l(i,j,klo)-z3l(i,j,klo+1)-z3l(i,jmi,klo)-z3l(i,jmi,klo+1))
+              thz = 0.5_wp*(t3(i,j,kup)*pfac(kup)+t3(i,jmi,kup)*pfac(kup) &
+                           -t3(i,j,klo)*pfac(klo)-t3(i,jmi,klo)*pfac(klo))/dzf
+              if (thz.gt.thz_min) then
+                thy = (t3(i,j,k)-t3(i,jmi,k))*pfac(k)/dy
+                sl = max(-diff_slope_max, min(diff_slope_max, -c_diff_slope*thy/thz))
+                ! dX/dz of the face, times the mixing slope; same sign convention as the gradient term
+                fdydse(i,j) = fdydse(i,j) + diffy(i,j)*dxu(j)*dpl_y*sl &
+                  *0.5_wp*(tp(i,j,kup)+tp(i,jmi,kup)-tp(i,j,klo)-tp(i,jmi,klo))/dzf
+                fdywtr(i,j) = fdywtr(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*sl &
+                  *0.5_wp*(q3(i,j,kup)+q3(i,jmi,kup)-q3(i,j,klo)-q3(i,jmi,klo))/dzf
+                fdydst(i,j) = fdydst(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*sl &
+                  *0.5_wp*(d3(i,j,kup)+d3(i,jmi,kup)-d3(i,j,klo)-d3(i,jmi,klo))/dzf
+              endif
+            endif
+
+            ! zonal sloping-mixing term on face i (between imi and i, flux positive eastward):
+            ! F = -K*(dX/dx + c_diff_slope*s_x*dX/dz), s_x = -(dtheta/dx)/(dtheta/dz). Zonal isentropic
+            ! slopes are largest across winter coasts (warm ocean - cold continent). ERA5 local test
+            ! (analysis/era5_eke/kslope_zonal_local_era5.jl): no change in zonal flux-gradient skill, but
+            ! the zonal moisture/heat amplitude ratio becomes ~0.7-0.85 as in the meridional direction,
+            ! so the same two diffusivities (c_diff_dse, c_diff_wtr) hold in both directions.
+            if (c_diff_slope.gt.0._wp .and. dpl_x.gt.0._wp) then
+              kup = min(k+1,km)
+              klo = k
+              if (k.gt.1) then
+                if (dplx_dif(i,j,k-1).gt.0._wp) klo = k-1
+              endif
+              if (kup.eq.klo) klo = k-1
+              dzf = 0.25_wp*(z3l(i,j,kup)+z3l(i,j,kup+1)+z3l(imi,j,kup)+z3l(imi,j,kup+1) &
+                            -z3l(i,j,klo)-z3l(i,j,klo+1)-z3l(imi,j,klo)-z3l(imi,j,klo+1))
+              thz = 0.5_wp*(t3(i,j,kup)*pfac(kup)+t3(imi,j,kup)*pfac(kup) &
+                           -t3(i,j,klo)*pfac(klo)-t3(imi,j,klo)*pfac(klo))/dzf
+              if (thz.gt.thz_min) then
+                thx = (t3(i,j,k)-t3(imi,j,k))*pfac(k)/dxt(j)
+                sl = max(-diff_slope_max, min(diff_slope_max, -c_diff_slope*thx/thz))
+                fdxdse(i,j) = fdxdse(i,j) - diffx(i,j)*dy*dpl_x*sl &
+                  *0.5_wp*(tp(i,j,kup)+tp(imi,j,kup)-tp(i,j,klo)-tp(imi,j,klo))/dzf
+                fdxwtr(i,j) = fdxwtr(i,j) - diffx_wtr(i,j)*dy*dpl_x*sl &
+                  *0.5_wp*(q3(i,j,kup)+q3(imi,j,kup)-q3(i,j,klo)-q3(imi,j,klo))/dzf
+                fdxdst(i,j) = fdxdst(i,j) - diffx_wtr(i,j)*dy*dpl_x*sl &
+                  *0.5_wp*(d3(i,j,kup)+d3(imi,j,kup)-d3(i,j,klo)-d3(imi,j,klo))/dzf
+              endif
+            endif
 
           endif
 

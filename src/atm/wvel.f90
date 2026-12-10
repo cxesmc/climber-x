@@ -26,9 +26,10 @@
 module wvel_mod
 
   use atm_params, only : wp
-  use atm_params, only : c_woro, c_weff, nsmooth_weff
-  use atm_grid, only : im, jm, kweff
-  use smooth_atm_mod, only : smooth2
+  use atm_params, only : c_woro, c_weff, nsmooth_weff, lat_filt_conv_polar, n_filt_polar
+  use constants, only : pi
+  use atm_grid, only : im, jm, kweff, cost
+  use smooth_atm_mod, only : smooth2, polar_filter_taper
   !$ use omp_lib
 
   implicit none
@@ -68,10 +69,14 @@ contains
         ! vertical velocity due to subgrid scale orography
         woro(i,j) = c_woro*wind(i,j)*sigoro(i,j)
 
-        ! effective vertical velocity at cloud level (mean + synoptic + orographic)
-        weff(i,j) = wcld(i,j) + c_weff*(wsyn(i,j)+woro(i,j))   
-
       enddo 
+    enddo
+
+    ! synoptic + orographic part of the effective vertical velocity
+    do j=1,jm
+      do i=1,im
+        weff(i,j) = c_weff*(wsyn(i,j)+woro(i,j))
+      enddo
     enddo
 
     ! smooth
@@ -79,6 +84,19 @@ contains
     call smooth2(woro,nsmooth_weff) 
     call smooth2(weff,nsmooth_weff) 
 
+    ! polar zonal Fourier filter of wcld (same taper and cutoff lat_filt_conv_polar as the convergences):
+    ! w3 on the polar rows carries zonal waves shorter, in metres, than the shortest wave resolved at
+    ! lat_filt_conv_polar, which would reach the clouds (fweff, hcld and through it htrop), hrs and hdust;
+    ! smooth2 counts wavelengths in grid cells and does not remove them. Applied after smooth2, whose
+    ! meridional stencil would put the shorter waves of the row equatorward back onto the polar rows.
+    call polar_filter_taper(wcld, cost, cos(lat_filt_conv_polar*pi/180._wp), n_filt_polar)
+
+    ! effective vertical velocity at cloud level (mean + synoptic + orographic)
+    do j=1,jm
+      do i=1,im
+        weff(i,j) = wcld(i,j) + weff(i,j)
+      enddo
+    enddo
 
     return 
 

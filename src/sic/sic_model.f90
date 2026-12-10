@@ -72,8 +72,8 @@ contains
     real(wp), dimension(maxi,maxj) :: flx_sic_cut, fw_sic_cut
     real(wp), dimension(maxi,maxj) :: f_sic_old
     real(wp) :: dm_snow_ice, g_ow
-    real(wp), dimension(0:maxi,maxj) :: fax_f, fdx_f
-    real(wp), dimension(maxi,0:maxj) :: fay_f, fdy_f
+    real(wp), dimension(0:maxi,maxj) :: fax_f
+    real(wp), dimension(maxi,0:maxj) :: fay_f
 
     ! per-cell + global water-budget check (only used when check_water is on)
     real(wp), dimension(maxi,maxj) :: water_mass_old, fw_ocn_pre_redist
@@ -243,25 +243,25 @@ contains
       sic%fxic, sic%fxic_d, sic%fxic_t, sic%fxic_s, sic%fyic, sic%fyic_d, sic%fyic_t, sic%fyic_s, & ! out
       sic%r_open_shear) ! out
 
-    ! integrate advection-diffusion equation for sea ice thickness, snow thickness and sea ice concentration
+    ! integrate advection equation for sea ice thickness, snow thickness and sea ice concentration
 
     if (l_adv_on_area .and. (i_fsic.eq.2 .or. i_fsic.eq.3 .or. i_fsic.eq.4)) then
 
       ! transport sea ice concentration, keeping the sea ice area fluxes
       f_sic_old = sic%f_sic
       call transport(sic%u,sic%v,sic%f_ocn, &
-        sic%f_sic, fax=fax_f, fay=fay_f, fdx=fdx_f, fdy=fdy_f)
+        sic%f_sic, fax=fax_f, fay=fay_f)
 
       ! transport sea ice and snow volume as tracers on sea ice area
       !$omp parallel sections
       !$omp section
-      call transport_on_area(sic%f_ocn, f_sic_old, fax_f, fay_f, fdx_f, fdy_f, &
+      call transport_on_area(sic%f_ocn, f_sic_old, fax_f, fay_f, &
         sic%h_sic_mean,sic%dh_sic_dt_dyn, &
-        sic%fax_sic,sic%fay_sic,sic%fdx_sic,sic%fdy_sic)
+        sic%fax_sic,sic%fay_sic)
       !$omp section
-      call transport_on_area(sic%f_ocn, f_sic_old, fax_f, fay_f, fdx_f, fdy_f, &
+      call transport_on_area(sic%f_ocn, f_sic_old, fax_f, fay_f, &
         sic%h_snow_mean,sic%dh_snow_dt_dyn, &
-        sic%fax_snow,sic%fay_snow,sic%fdx_snow,sic%fdy_snow)
+        sic%fax_snow,sic%fay_snow)
       !$omp end parallel sections
 
     else
@@ -271,12 +271,12 @@ contains
       ! transport sea ice thickness
       call transport(sic%u,sic%v,sic%f_ocn, &
         sic%h_sic_mean,sic%dh_sic_dt_dyn, &
-        sic%fax_sic,sic%fay_sic,sic%fdx_sic,sic%fdy_sic)
+        sic%fax_sic,sic%fay_sic)
       !$omp section
       ! transport snow thickness
       call transport(sic%u,sic%v,sic%f_ocn, &
         sic%h_snow_mean,sic%dh_snow_dt_dyn, &
-        sic%fax_snow,sic%fay_snow,sic%fdx_snow,sic%fdy_snow)
+        sic%fax_snow,sic%fay_snow)
       !$omp section
       if (i_fsic.eq.2 .or. i_fsic.eq.3 .or. i_fsic.eq.4) then
         ! transport sea ice concentration
@@ -798,12 +798,8 @@ contains
     allocate(sic%dh_sic_ocn(maxi,maxj))
     allocate(sic%fax_sic(0:maxi,maxj))
     allocate(sic%fay_sic(maxi,0:maxj))
-    allocate(sic%fdx_sic(0:maxi,maxj))
-    allocate(sic%fdy_sic(maxi,0:maxj))
     allocate(sic%fax_snow(0:maxi,maxj))
     allocate(sic%fay_snow(maxi,0:maxj))
-    allocate(sic%fdx_snow(0:maxi,maxj))
-    allocate(sic%fdy_snow(maxi,0:maxj))
     allocate(sic%h_snow_mean(maxi,maxj))    
     allocate(sic%h_snow(maxi,maxj))
     allocate(sic%w_snow(maxi,maxj))
@@ -930,12 +926,8 @@ contains
     deallocate(sic%dh_sic_ocn)
     deallocate(sic%fax_sic)
     deallocate(sic%fay_sic)
-    deallocate(sic%fdx_sic)
-    deallocate(sic%fdy_sic)
     deallocate(sic%fax_snow)
     deallocate(sic%fay_snow)
-    deallocate(sic%fdx_snow)
-    deallocate(sic%fdy_snow)
     deallocate(sic%h_snow_mean)
     deallocate(sic%h_snow)
     deallocate(sic%w_snow)

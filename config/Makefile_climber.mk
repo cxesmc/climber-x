@@ -518,7 +518,7 @@ $(objdir)/sic_def.o : $(dir_sic)sic_def.f90 $(objdir)/precision.o
 $(objdir)/sic_dyn.o : $(dir_sic)sic_dyn.f90 $(objdir)/sic_grid.o $(objdir)/sic_params.o $(objdir)/constants.o $(objdir)/precision.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
-$(objdir)/transport_sic.o : $(dir_sic)transport_sic.f90 $(objdir)/sic_grid.o $(objdir)/sic_params.o $(objdir)/precision.o
+$(objdir)/transport_sic.o : $(dir_sic)transport_sic.f90 $(objdir)/sic_grid.o $(objdir)/sic_params.o $(objdir)/precision.o $(objdir)/tridiag.o
 	$(FC) $(LDFLAGS) -c -o $@ $<
 
 $(objdir)/surface_par_sic.o : $(dir_sic)surface_par_sic.f90 $(objdir)/sic_grid.o $(objdir)/sic_params.o $(objdir)/constants.o $(objdir)/precision.o

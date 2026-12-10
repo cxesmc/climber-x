@@ -64,8 +64,9 @@
  ! sea ice dynamics parameters, partly from SIS2
  !-----------------------------------------------------------------------------------------
  i_adv = 2                 ! advection scheme: 1 = upstream , 2 = FCT
+ cfl_adv_max = 0.8         ! adaptive implicit advection, 0 = fully explicit: where the total outflow Courant number of a cell
+                           ! (with its ocean fraction) exceeds cfl_adv_max, the excess is advected implicitly (upwind, zonal then meridional sweep)
  l_adv_on_area = T         ! transport sea ice and snow volume as tracers on ice area (flux = sea ice area flux * donor thickness), used only if i_fsic>1
- diffsic = 0.              ! m2/s, sea ice horizontal diffusivity
  p0 = 2.e4                 ! A constant in the expression for the ice strength, P* in Hunke and Dukowicz 1997.[Pa], default=2.75e4
  c0 = 20.                  ! A constant in the exponent of the expression for the ice strength, c* in Hunke and Dukowicz 1997.
  cdw = 3.24e-3             ! The drag coefficient between the sea ice and water. [nondim]
