@@ -109,12 +109,12 @@ contains
             k_exp(k) = soil_par%k_exp_u
          endif
       else
+         ! k_exp is needed for the field capacity
+         k_exp(k) = 2*nint(Bi)+3
          ! field capacity
          theta_field(k) = theta_sat(k) * (0.1_wp / (86400._wp * k_sat(k)))**(1._wp/k_exp(k))
          ! wilting point
          theta_wilt(k) = theta_sat(k) * (hydro_par%p_psi_min / psi_sat(k))**(1._wp/psi_exp(k))
-
-         k_exp(k) = 2*nint(Bi)+3
       endif
      endif
 

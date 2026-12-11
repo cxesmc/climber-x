@@ -97,7 +97,7 @@ contains
     integer :: n, m, k, n_iter
     real(wp) :: growth_sum
     real(wp) :: sum_v
-    real(wp) :: d_f_veg, d_f_ice, d_f_shelf, d_f_lake, fac_to_buried
+    real(wp) :: d_f_veg, d_f_ice, d_f_shelf, d_f_lake, d_f_tmp, fac_to_buried
     real(wp) :: a, b, c, cluc, f_woody
     real(wp), dimension(npft) :: pft_frac_old, growth, sum_c, cc, sum_cij
     real(wp) :: lai_max
@@ -594,9 +594,9 @@ contains
       if (check_carbon) then
 
         do n=1,npft
-          if(abs((veg_c(n)-veg_c_old(n)) - (1._wp-lambda(n))*npp(n)*dt_v + sum(litter_pft(:,n))*dt_v) .gt. 1.e-5_wp) then
+          if(abs((veg_c(n)-veg_c_old(n)) - (1._wp-lambda(n))*npp(n)*dt_v - c_floor(n)*dt_v + sum(litter_pft(:,n))*dt_v) .gt. 1.e-5_wp) then
             print *,''
-            print *,'local carbon balance',n,(veg_c(n)-veg_c_old(n)) - (1._wp-lambda(n))*npp(n)*dt_v + sum(litter_pft(:,n))*dt_v 
+            print *,'local carbon balance',n,(veg_c(n)-veg_c_old(n)) - (1._wp-lambda(n))*npp(n)*dt_v - c_floor(n)*dt_v + sum(litter_pft(:,n))*dt_v 
             print *,'lai',lai_bal(n)
             print *,'lai_old',lai_bal_old(n)
             print *,'lambda',lambda(n)
@@ -607,11 +607,11 @@ contains
             stop
           endif
 
-          if(abs((veg_c13(n)-veg_c13_old(n)) - (1._wp-lambda(n))*npp13(n)*dt_v + sum(litter13_pft(:,n))*dt_v) .gt. 1.e-5_wp) then
+          if(abs((veg_c13(n)-veg_c13_old(n)) - (1._wp-lambda(n))*npp13(n)*dt_v - c13_floor(n)*dt_v + sum(litter13_pft(:,n))*dt_v) .gt. 1.e-5_wp) then
             print *,''
             print *,year,doy
             print *,n
-            print *,'local carbon 13 balance',n,veg_c13(n)-veg_c13_old(n) - (1._wp-lambda(n))*npp13(n)*dt_v + sum(litter13_pft(:,n))*dt_v
+            print *,'local carbon 13 balance',n,veg_c13(n)-veg_c13_old(n) - (1._wp-lambda(n))*npp13(n)*dt_v - c13_floor(n)*dt_v + sum(litter13_pft(:,n))*dt_v
             print *,'lai',lai_bal(n)
             print *,'lai_old',lai_bal_old(n)
             print *,'dvegc13,lambda*npp13,litter13',veg_c13(n)-veg_c13_old(n),(1._wp-lambda(n))*npp13(n)*dt_v,sum(litter13_pft(:,n))*dt_v
@@ -626,11 +626,11 @@ contains
             !stop
           endif
 
-          if(abs((veg_c14(n)-veg_c14_old(n)) - (1._wp-lambda(n))*npp14(n)*dt_v + sum(litter14_pft(:,n))*dt_v &
+          if(abs((veg_c14(n)-veg_c14_old(n)) - (1._wp-lambda(n))*npp14(n)*dt_v - c14_floor(n)*dt_v + sum(litter14_pft(:,n))*dt_v &
             + c14_tdec*veg_c14(n)*dt_v) .gt. 1.e-10_wp) then
             print *,''
             print *,year,doy
-            print *,'local carbon 14 balance',n,veg_c14(n)-veg_c14_old(n) - (1._wp-lambda(n))*npp14(n)*dt_v + sum(litter14_pft(:,n))*dt_v &
+            print *,'local carbon 14 balance',n,veg_c14(n)-veg_c14_old(n) - (1._wp-lambda(n))*npp14(n)*dt_v - c14_floor(n)*dt_v + sum(litter14_pft(:,n))*dt_v &
               + c14_tdec*veg_c14(n)*dt_v
             print *,'lai',lai_bal(n)
             print *,'lai_old',lai_bal_old(n)
@@ -670,7 +670,8 @@ contains
         !print *,'npp',npp*dt_v
         !print *,'lambda',lambda
         !print *,'root_frac',root_frac
-        litterfall(:,ic_min) = 0._wp
+        ! only clip the negative layers, keep the litterfall into the others
+        where (litterfall(:,ic_min).lt.0._wp) litterfall(:,ic_min) = 0._wp
       endif
       if( minval(litterfall13(:,ic_min)) .lt. 0._wp ) then
         !print *
@@ -685,12 +686,14 @@ contains
         !print *,'veg_f',pft_frac
         !print *,'veg_f_old',pft_frac_old
         !print *,'npp13',npp13*dt_v
-        litterfall13(:,ic_min) = 0._wp
+        ! only clip the negative layers, keep the litterfall into the others
+        where (litterfall13(:,ic_min).lt.0._wp) litterfall13(:,ic_min) = 0._wp
       endif
 
       if( minval(litterfall14(:,ic_min)) .lt. 0._wp ) then
         !print *,' WARNING litterfall14 < 0',sum(litterfall14(:,ic_min))*dt_v,i,j
-        litterfall14(:,ic_min) = 0._wp
+        ! only clip the negative layers, keep the litterfall into the others
+        where (litterfall14(:,ic_min).lt.0._wp) litterfall14(:,ic_min) = 0._wp
       endif
 
       ! actual net carbon uptake trough photosynthesis, kgC/m2/s, used to compute net land carbon balance
@@ -734,7 +737,7 @@ contains
         endif
 
         carbon13_bal_veg = sum(veg_c13*pft_frac)-sum(veg_c13_old*pft_frac_old) &
-          - sum(npp13*pft_frac)*dt_v &
+          - sum((npp13+c13_floor)*pft_frac)*dt_v &
           + sum(litterfall13(:,ic_min))*dt_v &
           + sum(fire_leaf13(:)+fire_stem13(:)+fire_root13(:))*dt_v
         if( abs(carbon13_bal_veg) .gt. 1.e-5_wp) then
@@ -759,7 +762,7 @@ contains
         endif
 
         carbon14_bal_veg = sum(veg_c14*pft_frac)-sum(veg_c14_old*pft_frac_old) &
-          - sum(npp14*pft_frac)*dt_v &
+          - sum((npp14+c14_floor)*pft_frac)*dt_v &
           + sum(litterfall14(:,ic_min))*dt_v &
           + sum(fire_leaf14(:)+fire_stem14(:)+fire_root14(:))*dt_v &
           + c14_tdec*sum(veg_c14*pft_frac)*dt_v   ! radioactive decay
@@ -876,8 +879,10 @@ contains
           litter14_ice_to_veg(1) = min(d_f_ice,-d_f_veg)/f_veg * (1._wp-fac_to_buried) * veg_c14_above ! kgC/m2veg
         endif
         ! recompute remaining vegetation and ice fraction change after accounting for ice
-        d_f_veg = d_f_veg + min(d_f_ice,-d_f_veg)
-        d_f_ice = d_f_ice - min(d_f_ice,-d_f_veg)
+        ! both from the transfer before d_f_veg is changed
+        d_f_tmp = min(d_f_ice,-d_f_veg)
+        d_f_veg = d_f_veg + d_f_tmp
+        d_f_ice = d_f_ice - d_f_tmp
       endif
       ! next check for lake expansion into (remaining) vegetation fraction
       if( d_f_lake .gt. 0._wp .and. d_f_veg .lt. 0._wp  ) then
@@ -894,8 +899,10 @@ contains
           litter14_lake(n) = min(d_f_lake,-d_f_veg)/f_lake * veg_c14_below(n)
         enddo
         ! recompute remaining vegetation and lake fraction change after accounting for lake
-        d_f_veg = d_f_veg + min(d_f_lake,-d_f_veg)
-        d_f_lake = d_f_lake - min(d_f_lake,-d_f_veg)
+        ! both from the transfer before d_f_veg is changed
+        d_f_tmp = min(d_f_lake,-d_f_veg)
+        d_f_veg = d_f_veg + d_f_tmp
+        d_f_lake = d_f_lake - d_f_tmp
       endif
       ! next check for shelf expansion into (remaining) vegetation fraction
       if( d_f_shelf .gt. 0._wp .and. d_f_veg .lt. 0._wp  ) then
