@@ -85,12 +85,10 @@ module atm_def
 
       real(wp), allocatable, dimension(:,:,:) :: zs
       real(wp), allocatable, dimension(:,:) :: zsa
-      real(wp), allocatable, dimension(:,:) :: zsa_smooth
-      real(wp), allocatable, dimension(:,:) :: rzs    !! m/K, int_0^zsa_smooth dz/T of the column (vesta), surface pressure of the mountain torque
+      real(wp), allocatable, dimension(:,:) :: rzs    !! m/K, int_0^zsa dz/T of the column (vesta), surface pressure of the mountain torque
       real(wp), allocatable, dimension(:,:) :: slope
       real(wp), allocatable, dimension(:,:) :: slope_x
       real(wp), allocatable, dimension(:,:) :: slope_y
-      real(wp), allocatable, dimension(:,:) :: pzsa0
       real(wp), allocatable, dimension(:,:) :: pzsa
       real(wp), allocatable, dimension(:,:) :: frlnd
       real(wp), allocatable, dimension(:,:) :: frocn

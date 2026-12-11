@@ -107,7 +107,7 @@ contains
 
     integer,  intent(in   ) :: nlev            ! number of levels to work on
     real(wp), intent(in   ) :: fmx(:,:,:)      ! (imc,jm,nlev) zonal mass flux on u-faces, kg/s, positive eastward
-    real(wp), intent(in   ) :: fmy(:,:,:)      ! (im,jmc,nlev) meridional mass flux on v-faces, kg/s, positive southward (adifa convention)
+    real(wp), intent(in   ) :: fmy(:,:,:)      ! (im,jmc,nlev) meridional mass flux on v-faces, kg/s, positive northward, from cell j to cell j-1 (adifa convention, j=1 at the North Pole)
     real(wp), intent(in   ) :: dm(:,:,:)       ! (im,jm,nlev) cell mass per unit area, kg/m2
     real(wp), intent(in   ) :: x3(:,:,:)       ! (im,jm,nlev) tracer at T-points
 
@@ -169,7 +169,7 @@ contains
 
     integer,  intent(in   ) :: k               ! level to work on
     real(wp), intent(in   ) :: fmx(:,:,:)      ! (imc,jm,nlev) zonal mass flux on u-faces, kg/s, positive eastward
-    real(wp), intent(in   ) :: fmy(:,:,:)      ! (im,jmc,nlev) meridional mass flux on v-faces, kg/s, positive southward (adifa convention)
+    real(wp), intent(in   ) :: fmy(:,:,:)      ! (im,jmc,nlev) meridional mass flux on v-faces, kg/s, positive northward, from cell j to cell j-1 (adifa convention, j=1 at the North Pole)
     real(wp), intent(in   ) :: dm(:,:,:)       ! (im,jm,nlev) cell mass per unit area, kg/m2
     real(wp), intent(in   ) :: x3(:,:,:)       ! (im,jm,nlev) tracer at T-points
 
@@ -227,7 +227,7 @@ contains
     flx(imc,:) = flx(1,:)
     ax(imc,:)  = ax(1,:)
 
-    ! meridional, face j separates cell j-1 (south) from cell j (north);
+    ! meridional, face j separates cell j-1 (north) from cell j (south);
     ! fmy>0 means the flow goes from cell j to cell j-1
     fly(:,1)   = 0._wp
     fly(:,jmc) = 0._wp

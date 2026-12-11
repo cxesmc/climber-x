@@ -215,7 +215,7 @@
   l_tau_stab = T                ! stability dependence of the momentum drag in the wind stress, BATS bulk Richardson factor as for the ocean heat/moisture exchange (sic i_cd_ocn=2)
   f_tau_Ri_unstab = 10.         ! Richardson number factor for unstable stratification, cd*(1-f*Ri), used only if l_tau_stab
   f_tau_Ri_stab = 0.            ! Richardson number factor for stable stratification, cd/(1+f*Ri), used only if l_tau_stab
-  c_diff_dse = 4.5e4            ! s, macro-diffusivity factor for dry static energy, K_dse = c_diff_dse*EKE (Caballero and Hanley 2012),
+  c_diff_dse = 4.0e4            ! s, macro-diffusivity factor for dry static energy, K_dse = c_diff_dse*EKE (Caballero and Hanley 2012),
                                 ! uniform in the vertical from the surface up to p_top_diff, 0 above
   c_diff_wtr = 3.0e4            ! s, macro-diffusivity factor for water vapour and the passive tracers (dust, CO2), K_wtr = c_diff_wtr*EKE
                                 !   (moisture mixes along isentropes like a passive tracer; diff_stab is added to both)
@@ -391,8 +391,6 @@
   ! smoothing options
   !-----------------------------------------------------------
   zsa_scale = 1                 ! topography scaling factor
-  zsa_scale_dyn = 1             ! topography scaling factor for dynamics only
-  nsmooth_zsa = 0               ! spatial topography smoothing 
   nsmooth_cda  = 1              ! spatial drag coefficient smoothing
   nsmooth_weff  = 2             ! spatial smoothing of effective vertical velocity
   n_aslp_shapiro = 2            ! order of the Shapiro filter of the azonal SLP forcing, once per call (response 1-sin(k dx/2)**(2n)

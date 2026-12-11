@@ -55,8 +55,6 @@ module atm_grid
   integer, parameter :: i_ice = 4  
   integer, parameter :: i_lake = 5
   real(wp) :: zsa_scale
-  real(wp) :: zsa_scale_dyn
-  integer :: nsmooth_zsa
   integer :: llwr
   integer :: nlwr1
   integer :: nlwr2
@@ -153,8 +151,6 @@ contains
     call nml_read(fnm,"atm_par","llwr",llwr)
     call nml_read(fnm,"atm_par","km",km)
     call nml_read(fnm,"atm_par","zsa_scale",zsa_scale)
-    call nml_read(fnm,"atm_par","zsa_scale_dyn",zsa_scale_dyn)
-    call nml_read(fnm,"atm_par","nsmooth_zsa",nsmooth_zsa)
     kmc = km+1
 
     ! allocate
@@ -351,7 +347,7 @@ contains
 
     ! layer centres nearest the lower and upper branch of the Ferrel cell (~1300 and ~7300 m,
     ! i.e. roughly 850 and 400 hPa); zc, not zl, because t3 is carried at layer centres.
-    ! Used by the i_mmc_fer=2/3 closure in slp_mod::zslp
+    ! Used by the i_mmc_fer=2 closure in slp_mod::zslp
     k_dse_lo = minloc(abs(zc-1300._wp),1)
     k_dse_up = minloc(abs(zc-7300._wp),1)
 
@@ -360,7 +356,7 @@ contains
     print *,'k 850  hPa',k850,  ', z 850  hPa',zl(k850)
     print *,'k 700  hPa',k700,  ', z 700  hPa',zl(k700)
     print *,'k 500  hPa',k500,  ', z 500  hPa',zl(k500)
-    print *,'k 300  hPa',k300,  ', z 500  hPa',zl(k300)
+    print *,'k 300  hPa',k300,  ', z 300  hPa',zl(k300)
     print *,'k dse lo  ',k_dse_lo, ', zc      ',zc(k_dse_lo)
     print *,'k dse up  ',k_dse_up, ', zc      ',zc(k_dse_up)
 
@@ -389,7 +385,7 @@ contains
   !   Purpose    :  update atmospheric grid
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine atm_grid_update(zs, frst, zsa, &
-      zsa_smooth, slope, slope_x, slope_y, ra2, ra2a, pzsa0, pzsa, psa, ps)
+      slope, slope_x, slope_y, ra2, ra2a, pzsa, psa, ps)
 
     implicit none
 
@@ -397,13 +393,11 @@ contains
     real(wp), intent(in   ) :: frst(:,:,:)
     real(wp), intent(inout) :: zsa(:,:)
 
-    real(wp), intent(out  ) :: zsa_smooth(:,:)
     real(wp), intent(out  ) :: slope(:,:)
     real(wp), intent(out  ) :: slope_x(:,:)
     real(wp), intent(out  ) :: slope_y(:,:)
     real(wp), intent(out  ) :: ra2(:,:,:)
     real(wp), intent(out  ) :: ra2a(:,:)
-    real(wp), intent(out  ) :: pzsa0(:,:)
     real(wp), intent(out  ) :: pzsa(:,:)
     real(wp), intent(out  ) :: psa(:,:)
     real(wp), intent(out  ) :: ps(:,:,:)
@@ -414,11 +408,6 @@ contains
 
     zs = zsa_scale * zs
     zsa = zsa_scale * zsa
-
-    ! scale/smooth topography for dynamics
-    zsa_smooth = zsa
-    zsa_smooth = zsa_scale_dyn*zsa_smooth
-    call smooth2(zsa_smooth,nsmooth_zsa)
 
     ! topography slopes
     do i=1,im
@@ -448,11 +437,8 @@ contains
     enddo
     call smooth2(slope,1)
 
-    ! pressure at surface of smooth topography
-    pzsa0 = exp(-zsa/hatm)
-
-    ! pressure at surface of smooth topography
-    pzsa = exp(-zsa_smooth/hatm)
+    ! relative surface pressure of the grid-cell mean topography
+    pzsa = exp(-zsa/hatm)
 
     if (l_p0_var) then
 
@@ -610,11 +596,15 @@ contains
     enddo
     dply(:,1,:) = 0._wp
     dplyo(:,1,:) = 0._wp
+    dply_dif(:,1,:) = 0._wp
+    dply_dif0(:,1,:) = 0._wp
     ! no flux through the poles
     ply(:,1)     = 0._wp
     ply(:,jmc)   = 0._wp
     ply_trop(:,1)   = 0._wp
     ply_trop(:,jmc) = 0._wp
+    ply_dif(:,1)   = 0._wp
+    ply_dif(:,jmc) = 0._wp
 
     ! k-index of first layer above topography
     do i=1,im

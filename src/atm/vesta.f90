@@ -203,13 +203,12 @@ contains
   ! and downward from the surface (hypso_column); z3/z3l (atm_grid) keep these heights for
   ! synop, zslp and the output. The level pressure p0*exp_zc in qsat and the layer mass
   ! dvol (= dp/g) do not depend on it, so A_trop and W_strat are mass integrals.
-  subroutine vesta(zsa, zss, tam, gams, gamb, gamt, htrop, ram, hrm, dam, hdust, &
+  subroutine vesta(zsa, tam, gams, gamb, gamt, htrop, ram, hrm, dam, hdust, &
       A_trop, W_strat, dtcol, t3, q3, tp, d3, ttrop, rzs)
 
     implicit none
 
     real(wp), intent(in ) :: zsa(:,:)
-    real(wp), intent(in ) :: zss(:,:)    !! zsa_smooth, the surface of the mountain torque
     real(wp), intent(in ) :: tam(:,:)
     real(wp), intent(in ) :: gams(:,:)
     real(wp), intent(in ) :: gamb(:,:)
@@ -228,7 +227,7 @@ contains
     real(wp), intent(out) :: tp(:,:,:)
     real(wp), intent(out) :: d3(:,:,:)
     real(wp), intent(out) :: ttrop(:,:)
-    real(wp), intent(out) :: rzs(:,:)    !! m/K, int_0^zss dz/T, T = t_prof (incl. the below-ground column)
+    real(wp), intent(out) :: rzs(:,:)    !! m/K, int_0^zsa dz/T, T = t_prof (incl. the below-ground column)
 
     integer :: i, j, k
     logical :: flag_strat
@@ -329,13 +328,13 @@ contains
 
         ttrop(i,j) = t
 
-        ! int_0^zss dz/T of the column, ln(slp/ps) = g/Rd*rzs: the surface pressure implied by slp and the column
+        ! int_0^zsa dz/T of the column, ln(slp/ps) = g/Rd*rzs: the surface pressure implied by slp and the column
         ! through which the thermal wind is integrated from sea level (mountain torque in zslp)
         rzs(i,j) = 0._wp
-        if (zss(i,j).gt.0._wp) then
+        if (zsa(i,j).gt.0._wp) then
           do k=1,20
-            zk = (real(k,wp)-0.5_wp)*zss(i,j)/20._wp
-            rzs(i,j) = rzs(i,j) + zss(i,j)/20._wp/t_prof(z_sur, zk, taml, gamsl, gambl, gamtl, htropl, 1)
+            zk = (real(k,wp)-0.5_wp)*zsa(i,j)/20._wp
+            rzs(i,j) = rzs(i,j) + zsa(i,j)/20._wp/t_prof(z_sur, zk, taml, gamsl, gambl, gamtl, htropl, 1)
           enddo
         endif
 

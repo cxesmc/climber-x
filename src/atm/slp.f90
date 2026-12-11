@@ -418,7 +418,7 @@ contains
     integer :: rows(jm)
     real(wp) :: dphi, dlon, al, tap, den
     real(wp) :: a(jm), b(jm), c(jm)
-    complex(dp) :: rhs(jm), cp(jm), dpv(jm), sol(jm), pb
+    complex(dp) :: rhs(jm), cthom(jm), dpv(jm), sol(jm), pb
     type(C_PTR) :: plan_r2c, plan_c2r
     real(dp), dimension(im) :: row
     complex(dp), dimension(im/2+1) :: rowc
@@ -487,16 +487,16 @@ contains
         enddo
         rhs(1) = rhs(1) - a(1)*pb
         ! Thomas algorithm
-        cp(1) = c(1)/b(1)
+        cthom(1) = c(1)/b(1)
         dpv(1) = rhs(1)/b(1)
         do k=2,m
-          den = b(k) - a(k)*real(cp(k-1),wp)
-          cp(k) = c(k)/den
+          den = b(k) - a(k)*real(cthom(k-1),wp)
+          cthom(k) = c(k)/den
           dpv(k) = (rhs(k) - a(k)*dpv(k-1))/den
         enddo
         sol(m) = dpv(m)
         do k=m-1,1,-1
-          sol(k) = dpv(k) - cp(k)*sol(k+1)
+          sol(k) = dpv(k) - cthom(k)*sol(k+1)
         enddo
         do k=1,m
           xh(n+1,rows(k)) = sol(k)
@@ -665,10 +665,12 @@ contains
     enddo
 
     ! gradient of zonal mean absolute vorticity, orientation independent (centred differences in phi)
-    zbar(:) = 0._wp
     do j=2,jm-1
       zbar(j) = -(uup(j+1)*cost(j+1)-uup(j-1)*cost(j-1))/(phi(j+1)-phi(j-1)) / (r_earth*cost(j))
     enddo
+    ! polar rows one-sided, so that the centred qy at rows 2 and jm-1 sees the polar vorticity
+    zbar(1)  = -(uup(2)*cost(2)-uup(1)*cost(1))/(phi(2)-phi(1)) / (r_earth*cost(1))
+    zbar(jm) = -(uup(jm)*cost(jm)-uup(jm-1)*cost(jm-1))/(phi(jm)-phi(jm-1)) / (r_earth*cost(jm))
     do j=1,jm
       qy(j) = 2._wp*omega*cost(j)/r_earth
     enddo
@@ -827,8 +829,8 @@ contains
     real(wp), intent(in ) :: sin_cos_acbar(:,:)
     real(wp), intent(in ) :: tsl(:,:)
     real(wp), intent(in ) :: aslp(:,:)
-    real(wp), intent(in ) :: pzsa(:,:)     !! relative surface pressure of the (smoothed) topography, exp(-zsa_smooth/hatm)
-    real(wp), intent(in ) :: rzs(:,:)      !! m/K, int_0^zsa_smooth dz/T of the column (vesta, previous step), mountain torque
+    real(wp), intent(in ) :: pzsa(:,:)     !! relative surface pressure of the topography, exp(-zsa/hatm)
+    real(wp), intent(in ) :: rzs(:,:)      !! m/K, int_0^zsa dz/T of the column (vesta, previous step), mountain torque
     real(wp), intent(in ) :: fdydse(:,:)
     real(wp), intent(in ) :: t3(:,:,:)
     real(wp), intent(in ) :: q3(:,:,:)
@@ -846,8 +848,12 @@ contains
     real(wp), parameter :: dse_min=1.e3_wp   !! J/kg, floor on the branch DSE contrast
 
     integer :: i, j, k
-    integer :: jc, jtn1, jtn2, jpn1, jpn2, jts1, jts2, jps1, jps2
-    real(wp) :: wtn1, wtn2, wpn1, wpn2, wts1, wts2, wps1, wps2
+    integer :: jc
+    ! cell boundaries, saved: if a boundary is not found in a step, the one of the previous step is kept
+    integer, save :: jtn1, jtn2, jpn1, jpn2, jts1, jts2, jps1, jps2
+    real(wp), save :: wtn1, wtn2, wpn1, wpn2, wts1, wts2, wps1, wps2
+    logical, save :: l_bnd_init = .false.
+    logical :: l_found(4)
     real(wp) :: tnh, tsh, scosh
     real(wp) :: dtpn, dtps, dtfn, dtfs, ttrpmx, tbhn, tbhs, dthn, dths, cocfn, cocfs
     real(wp) :: hadwidsc
@@ -964,11 +970,15 @@ contains
 
     ! position of borders of cells
 
-    do j=1,jm
+    do j=1,jmc
       fisu(j) = cell_phase(fiu(j),ficz,hadwidsc)
-      fist(j) = cell_phase(fit(j),ficz,hadwidsc)
     enddo
     do j=1,jm
+      fist(j) = cell_phase(fit(j),ficz,hadwidsc)
+    enddo
+    ! search over the interior rows only, so that the row neighbours jc-1 and jc+1 used below stay in 1..jm
+    l_found = .false.
+    do j=2,jm-1
       ! N boundary between Hadley and Ferrel cells
       if (fisu(j).ge.pi .and. fisu(j+1).lt.pi) then
         jc= j
@@ -981,6 +991,7 @@ contains
         endif
         wtn2 = 1._wp-(pi-fist(jtn2))/(fist(jtn1)-fist(jtn2))
         wtn1 = 1._wp-wtn2
+        l_found(1) = .true.
       endif
       ! N boundary between Ferrel and Polar cells
       if (fisu(j).ge.2._wp*pi .and. fisu(j+1).lt.2._wp*pi) then
@@ -994,6 +1005,7 @@ contains
         endif
         wpn2 = 1._wp-(2.*pi-fist(jpn2))/(fist(jpn1)-fist(jpn2))
         wpn1 = 1._wp-wpn2
+        l_found(2) = .true.
       endif
       ! S boundary between Hadley and Ferrel cells
       if (fisu(j).ge.-pi .and. fisu(j+1).lt.-pi) then
@@ -1007,6 +1019,7 @@ contains
         endif
         wts2 = 1._wp-(-pi-fist(jts2))/(fist(jts1)-fist(jts2))
         wts1 = 1._wp-wts2
+        l_found(3) = .true.
       endif
       ! S boundary between Ferrel and Polar cells
       if (fisu(j).ge.-2.*pi .and. fisu(j+1).lt.-2.*pi) then
@@ -1020,8 +1033,17 @@ contains
         endif
         wps2 = 1._wp-(-2.*pi-fist(jps2))/(fist(jps1)-fist(jps2))
         wps1 = 1._wp-wps2
+        l_found(4) = .true.
       endif
     enddo
+    if (.not.all(l_found)) then
+      if (.not.l_bnd_init) then
+        print *,'ERROR zslp: cell boundaries not found (Hadley-Ferrel N, Ferrel-polar N, Hadley-Ferrel S, Ferrel-polar S): ',l_found
+        stop
+      endif
+      print *,'WARNING zslp: cell boundaries not found, previous ones kept (Hadley-Ferrel N, Ferrel-polar N, Hadley-Ferrel S, Ferrel-polar S): ',l_found
+    endif
+    l_bnd_init = .true.
 
     ! Hadley cell width and ITCZ position 
     had_fi = 0.5_wp*((wtn1*fit(jtn1)+wtn2*fit(jtn2)) + (wts1*fit(jts1)+wts2*fit(jts2)))
@@ -1178,7 +1200,7 @@ contains
     ! The surface wind of u3d is the sea level geostrophic wind plus the thermal wind integrated from sea level
     ! through t3, i.e. the geostrophic wind of the surface pressure the model's own column implies,
     !   p_s = slp*exp(-g/Rd*rzs),  rzs = int_0^zs dz/T  (vesta, t_prof incl. the below-ground column),
-    ! with zs = zsa_smooth = -hatm*ln(pzsa). The torque is evaluated directly with slp of the previous step (the
+    ! with zs = zsa = -hatm*ln(pzsa). The torque is evaluated directly with slp of the previous step (the
     ! zonal mean SLP does not drop out: it multiplies the azonal variation of exp(-g/Rd*rzs)). The former
     ! p_s = slp*pzsa, [p_s dz_s/dx] = hatm*[pzsa d(aslp)/dx], is the special case of an isothermal T0 column; it
     ! made the torque depend on the below-ground column through aslp_temp (c_slp_1) and differed from this form

@@ -183,7 +183,6 @@ module atm_out
 
     real(wp), allocatable, dimension(:,:,:) :: zs
     real(wp), allocatable, dimension(:,:) :: zsa
-    real(wp), allocatable, dimension(:,:) :: zsa_smooth
     real(wp), allocatable, dimension(:,:) :: slope
     real(wp), allocatable, dimension(:,:) :: slope_x
     real(wp), allocatable, dimension(:,:) :: slope_y
@@ -471,7 +470,6 @@ contains
 
      allocate(ann_a%zs(im,jm,nm))
      allocate(ann_a%zsa(im,jm))
-     allocate(ann_a%zsa_smooth(im,jm))
      allocate(ann_a%slope(im,jm))
      allocate(ann_a%slope_x(im,jm))
      allocate(ann_a%slope_y(im,jm))
@@ -2330,7 +2328,6 @@ contains
       ann_a%coszm       = atm%coszm
       ann_a%zs          = atm%zs
       ann_a%zsa         = atm%zsa
-      ann_a%zsa_smooth  = atm%zsa_smooth
       ann_a%slope       = atm%slope
       ann_a%slope_x     = atm%slope_X
       ann_a%slope_y     = atm%slope_y
@@ -2628,8 +2625,6 @@ contains
 
       call nc_write(fnm,"zsa        ", sngl(vars%zsa       (:,jm:1:-1) ), dims=["lon ","lat ","time"], &
         start=[1,1,nout],count=[im,jm,1],long_name="grid cell average surface elevation",units="m",ncid=ncid)
-      call nc_write(fnm,"zsa_smooth ", sngl(vars%zsa_smooth(:,jm:1:-1) ), dims=["lon ","lat ","time"], &
-        start=[1,1,nout],count=[im,jm,1],long_name="grid cell average smoothed surface elevation",units="m",ncid=ncid)
       call nc_write(fnm,"slope      ", sngl(vars%slope     (:,jm:1:-1) ), dims=["lon ","lat ","time"], &
         start=[1,1,nout],count=[im,jm,1],long_name="topography slope",units="m/m",ncid=ncid)
       call nc_write(fnm,"slope_x    ", sngl(vars%slope_x   (:,jm:1:-1) ), dims=["lon ","lat ","time"], &
