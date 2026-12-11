@@ -26,7 +26,7 @@
 module sic_out
 
   use precision, only : wp
-  use constants, only : pi, g, cap_w, Lf
+  use constants, only : pi, g, cap_w, Lf, rho_w
   use dim_name, only: dim_lon, dim_lonu, dim_lat, dim_latv, dim_depth, dim_time, dim_month, dim_day
   use timer, only : n_accel, nyears, year, year_clim, year_now, sec_day, mon, nmon_year, doy, nday_year
   use timer, only : nstep_year_sic, nstep_mon_sic, nyout_sic, ny_out_ts, y_out_ts_clim, time_out_ts_clim
@@ -35,7 +35,7 @@ module sic_out
   use climber_grid, only : basin_mask, basin_mask2, i_atlantic, i_pacific, i_indian, i_southern
   use climber_grid, only : lon, lat, lonu, latv
   use sic_grid, only : maxi, maxj, phi0, dphi, sv, dxv, area
-  use sic_params, only : dt, l_daily_output, l_diag_dyn, rho_sic
+  use sic_params, only : dt, l_daily_output, l_diag_dyn, rho_sic, rho_snow
   use sic_def, only : sic_class
   use ncio
 
@@ -423,12 +423,13 @@ contains
       buoy_sic_NA(n) = 0.0
       do i=1,maxi
         if (lon(i).gt.-70. .and. basin_mask(i,JNS).eq.i_atlantic) then
+          ! freshwater export as liquid water equivalent of sea ice and snow, fay_* are volumes per time step
           buoy_sic_NA(n) = buoy_sic_NA(n) &
-            + g*beta*S_star*sic%fay_sic(i,JNS)  ! freshwater export, m/s2*kg/m3/psu*psu*m3 = kg*m/s2 = N
+            + g*beta*S_star*(rho_sic*sic%fay_sic(i,JNS)+rho_snow*sic%fay_snow(i,JNS))/rho_w/dt  ! m/s2*kg/m3/psu*psu*m3/s = kg*m/s2 = N
         endif
       enddo
     enddo
-    ann_ts(y)%buoy_sic_NA(:) = ann_ts(y)%buoy_sic_NA(:) + buoy_sic_NA(:)
+    ann_ts(y)%buoy_sic_NA(:) = ann_ts(y)%buoy_sic_NA(:) + buoy_sic_NA(:)*ann_avg
     sic%buoy_sic_NA(:) = buoy_sic_NA(:)
 
 

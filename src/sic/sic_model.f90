@@ -31,7 +31,7 @@ module sic_model
     use climber_grid, only: lon, lat, dlon, dlat
     use control, only: out_dir, restart_in_dir, sic_restart, check_water
 
-    use sic_grid, only: maxi, maxj, area, area_old, dx, dy
+    use sic_grid, only: maxi, maxj, area, area_old, dx, dy, rho_ocn
     use sic_grid, only : sic_grid_init, sic_grid_update
     use sic_params, only : sic_params_init
     use sic_params, only : Cde0, Cdh0
@@ -71,7 +71,7 @@ contains
     real(wp) :: t_freeze
     real(wp), dimension(maxi,maxj) :: flx_sic_cut, fw_sic_cut
     real(wp), dimension(maxi,maxj) :: f_sic_old
-    real(wp) :: dm_snow_ice, g_ow
+    real(wp) :: dm_snow_ice, g_ow, w_snow_old
     real(wp), dimension(0:maxi,maxj) :: fax_f
     real(wp), dimension(maxi,0:maxj) :: fay_f
 
@@ -185,18 +185,24 @@ contains
           sic%dh_snow_dt_therm(i,j) = (sic%f_sic(i,j)*sic%dh_snow(i,j))/dt  ! m/s
           sic%h_sic_mean(i,j) = sic%h_sic_mean(i,j) + sic%dh_sic_dt_therm(i,j)*dt
           sic%h_snow_mean(i,j) = sic%h_snow_mean(i,j) + sic%dh_snow_dt_therm(i,j)*dt
+          ! grid average freshwater flux related to brine rejection (negative), from the gross sea ice formation:
+          ! new ice in open water plus basal accretion under the ice (flx_melt_bot<0), so that it is not reduced
+          ! by melting of the existing ice in the same cell and time step
+          sic%fw_brines(i,j) = -( (1._wp-sic%f_sic(i,j))*max(0._wp,sic%dh_sic_ocn(i,j))*rho_sic/dt &
+                                + sic%f_sic(i,j)*max(0._wp,-sic%flx_melt_bot(i,j))/Lf )  ! kg/m2/s
         else
           sic%dh_sic_dt_therm(i,j)  = 0._wp 
           sic%dh_snow_dt_therm(i,j) = 0._wp 
           sic%h_sic_mean(i,j)       = 0._wp 
           sic%h_snow_mean(i,j)      = 0._wp 
+          sic%fw_brines(i,j)        = 0._wp 
         endif
 
         ! average fluxes (must use the f_sic that drove the dh_*_dt_therm / h_*_mean update above
         sic%flx_sh(i,j) = (sic%f_sic(i,j)*sic%flx_sh_sic(i,j) + (1._wp-sic%f_sic(i,j))*sic%flx_sh_ocn(i,j))  ! W/m2
         sic%flx_lh(i,j) = (sic%f_sic(i,j)*sic%flx_lh_sic(i,j) + (1._wp-sic%f_sic(i,j))*sic%flx_lh_ocn(i,j))  ! W/m2
         sic%flx_lwu(i,j) = (sic%f_sic(i,j)*sic%flx_lwu_sic(i,j) + (1._wp-sic%f_sic(i,j))*sic%flx_lwu_ocn(i,j))  ! W/m2
-        sic%evp(i,j) = (sic%f_sic(i,j)*sic%evp_sic(i,j) + (1._wp-sic%f_sic(i,j))*sic%evp_ocn(i,j))  ! W/m2
+        sic%evp(i,j) = (sic%f_sic(i,j)*sic%evp_sic(i,j) + (1._wp-sic%f_sic(i,j))*sic%evp_ocn(i,j))  ! kg/m2/s
         sic%flx_ocn(i,j) = (sic%f_sic(i,j)*sic%flx_ocn_sic(i,j) + (1._wp-sic%f_sic(i,j))*sic%flx_ocn_ocn(i,j))  ! W/m2
         sic%fw_ocn(i,j)  = (sic%f_sic(i,j)*sic%fw_ocn_sic(i,j)  + (1._wp-sic%f_sic(i,j))*sic%fw_ocn_ocn(i,j))   ! kg/m2/s
 
@@ -287,7 +293,7 @@ contains
 
     endif
 
-    !$omp parallel do collapse(2) private(i,j,dm_snow_ice,g_ow) 
+    !$omp parallel do collapse(2) private(i,j,dm_snow_ice,g_ow,w_snow_old)
     do j=1,maxj
       do i=1,maxi
 
@@ -320,8 +326,8 @@ contains
         ! snow-ice formation: when the snow load pushes the ice surface below the waterline,
         ! convert snow into ice until the freeboard is zero (mass-conserving, no seawater added)
         if (l_snow_ice .and. sic%f_sic(i,j).gt.0._wp .and. sic%h_snow_mean(i,j).gt.0._wp) then
-          dm_snow_ice = rho_sic/dyn_par%Rho_ocean &
-            * (rho_snow*sic%h_snow_mean(i,j) - (dyn_par%Rho_ocean-rho_sic)*sic%h_sic_mean(i,j))  ! kg/m2
+          dm_snow_ice = rho_sic/rho_ocn &
+            * (rho_snow*sic%h_snow_mean(i,j) - (rho_ocn-rho_sic)*sic%h_sic_mean(i,j))  ! kg/m2
           if (dm_snow_ice.gt.0._wp) then
             dm_snow_ice = min(dm_snow_ice, rho_snow*sic%h_snow_mean(i,j))
             sic%h_sic_mean(i,j)  = sic%h_sic_mean(i,j)  + dm_snow_ice/rho_sic
@@ -343,13 +349,9 @@ contains
           print *,'dhsnow',sic%dh_snow_dt_therm(i,j)*dt
         endif
 
-        if (sic%f_ocn(i,j).gt.0._wp) then
-          ! grid average freshwater flux related to brine rejection (negative)
-          sic%fw_brines(i,j) = -max(0._wp,sic%dh_sic_dt_therm(i,j)*rho_sic)  ! kg/m2/s
-        else
+        if (sic%f_ocn(i,j).le.0._wp) then
           sic%flx_ocn(i,j) = 0._wp
           sic%fw_ocn(i,j)  = 0._wp
-          sic%fw_brines(i,j)  = 0._wp
         endif
 
         ! limit snow and sea ice thickness
@@ -369,15 +371,9 @@ contains
           endif
           ! if snow thickness < h_snow_min then remove snow and update fluxes
           if (sic%h_snow_mean(i,j) .lt. h_snow_min) then
-            sic%flx_ocn(i,j) = sic%flx_ocn(i,j) - sic%h_snow_mean(i,j)*rho_snow*Lf/dt  ! W
-            sic%fw_ocn(i,j)  = sic%fw_ocn(i,j)  + sic%h_snow_mean(i,j)*rho_snow/dt  ! kg/s
+            sic%flx_ocn(i,j) = sic%flx_ocn(i,j) - sic%h_snow_mean(i,j)*rho_snow*Lf/dt  ! W/m2
+            sic%fw_ocn(i,j)  = sic%fw_ocn(i,j)  + sic%h_snow_mean(i,j)*rho_snow/dt  ! kg/m2/s
             sic%h_snow_mean(i,j) = 0._wp
-          endif
-          ! if snow thickness > h_snow_max then remove excess snow and update fluxes
-          if (sic%h_snow_mean(i,j) .gt. h_snow_max) then
-            sic%flx_ocn(i,j) = sic%flx_ocn(i,j) - (sic%h_snow_mean(i,j)-h_snow_max)*rho_snow*Lf/dt  ! W
-            sic%fw_ocn(i,j)  = sic%fw_ocn(i,j)  + (sic%h_snow_mean(i,j)-h_snow_max)*rho_snow/dt  ! kg/s
-            sic%h_snow_mean(i,j) = h_snow_max
           endif
         endif
 
@@ -408,8 +404,8 @@ contains
           endif
         endif
 
-        ! save seasonal maximum snow water equivalent
-        if (sic%w_snow(i,j).gt.sic%h_snow(i,j)*rho_snow) sic%w_snow_max(i,j) = sic%w_snow(i,j)
+        ! snow water equivalent of the previous step
+        w_snow_old = sic%w_snow(i,j)
 
         ! compute sea ice and snow thickness of sea ice covered area
         if (sic%f_ocn(i,j).gt.0._wp .and. sic%f_sic(i,j).gt.0._wp) then
@@ -421,6 +417,11 @@ contains
           sic%h_snow(i,j) = 0._wp
           sic%w_snow(i,j) = 0._wp
         endif
+
+        ! snow water equivalent at the last accumulation
+        ! w_snow_max-w_snow is the snow melted (or sublimated) since then, used for the dust enrichment in dust_in_snow
+        if (sic%w_snow(i,j).gt.w_snow_old) sic%w_snow_max(i,j) = sic%w_snow(i,j)
+        if (sic%w_snow(i,j).eq.0._wp) sic%w_snow_max(i,j) = 0._wp
 
         if (sic%h_sic(i,j).eq.0._wp) then
           sic%f_sic(i,j) = 0._wp
@@ -560,11 +561,6 @@ contains
           ! set also ocean variables which are not defined yet because
           ! sic_model is called before ocn_model
           sic%sst(i,j) = T0
-          sic%t_skin_sic(i,j) = T0
-          sic%t_skin_ocn(i,j) = T0
-          ! set also ocean variables which are not defined yet because
-          ! sic_model is called before ocn_model
-          sic%sst(i,j) = T0
         endif
       enddo
     enddo
@@ -629,17 +625,18 @@ contains
   ! Function :  s i c _ i n i t
   ! Purpose  :  initialize sea ice
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine sic_init(sic, f_ocn, dz1)
+  subroutine sic_init(sic, f_ocn, dz1, rho0)
 
     implicit none
 
     type(sic_class) :: sic
     real(wp), dimension(:,:), intent(in) :: f_ocn
     real(wp), intent(in) :: dz1
+    real(wp), intent(in) :: rho0  !! reference sea water density of the ocean model [kg/m3]
 
 
     ! initialize sea ice model grid
-    call sic_grid_init(f_ocn, dz1)
+    call sic_grid_init(f_ocn, dz1, rho0)
 
     ! initialize/read sea ice model parameters
     call sic_params_init

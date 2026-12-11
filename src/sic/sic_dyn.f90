@@ -40,7 +40,7 @@ module sic_dyn_mod
   use precision, only : wp
   use constants, only : g
   use sic_params, only : dyn_par, rho_sic, rho_snow, l_diag_dyn
-  use sic_grid, only : maxi, maxj, dx, dy, dxv, area, area_full, mask_u, mask_v, mask_q, fcorv
+  use sic_grid, only : maxi, maxj, dx, dy, dxv, area, area_full, mask_u, mask_v, mask_q, fcorv, rho_ocn
 
 
 implicit none 
@@ -186,9 +186,9 @@ subroutine sic_dyn(dt, f_sic, h_sic_mean, h_snow_mean, uo, vo, tauxa, tauya, ssh
 
   dt_evp = dt/dyn_par%evp_sub_steps
 
-  cdRho = dyn_par%cdw * dyn_par%Rho_ocean
+  cdRho = dyn_par%cdw * rho_ocn
 
-  I_cdRhoDt = 1._wp / (dyn_par%cdw * dyn_par%Rho_ocean * dt_evp)
+  I_cdRhoDt = 1._wp / (dyn_par%cdw * rho_ocn * dt_evp)
 
   EC2 = dyn_par%EC**2
   I_EC = 0._wp ; if (dyn_par%EC > 0._wp) I_EC = 1._wp / dyn_par%EC
@@ -208,7 +208,7 @@ subroutine sic_dyn(dt, f_sic, h_sic_mean, h_snow_mean, uo, vo, tauxa, tauya, ssh
   I_1pdt_T = 1._wp / (1._wp + dt_2Tdamp)
   I_1pE2dt_T = 1._wp / (1._wp + EC2*dt_2Tdamp)
 
-  m_neglect = H_subroundoff*dyn_par%Rho_ice
+  m_neglect = H_subroundoff*rho_sic
   m_neglect2 = m_neglect**2 
   m_neglect4 = m_neglect**4
 
@@ -494,7 +494,7 @@ subroutine sic_dyn(dt, f_sic, h_sic_mean, h_snow_mean, uo, vo, tauxa, tauya, ssh
 
         if (dyn_par%project_f_sic) then
           ! Estimate future ice concentrations from the approximate expression
-          !   d f_sic / dt_evp = - f_sic * sh_Dt
+          !   d f_sic / dt_evp = - f_sic * sh_Dd
           ! The choice to base this on the final velocity, the initial concentration
           ! and the elapsed time is because it is that final velocity that will drive
           ! ice convergence.
@@ -520,9 +520,15 @@ subroutine sic_dyn(dt, f_sic, h_sic_mean, h_snow_mean, uo, vo, tauxa, tauya, ssh
         ! Averaging the squared shearing strain is larger than squaring
         ! the averaged strain.  I don't know what is better. -RWH
 
-        del_sh(i,j) = sqrt(sh_Dd(i,j)**2 + I_EC2 * (sh_Dt(i,j)**2 + &
-          (0.25_wp * ((sh_Ds(Im1,Jm1) + sh_Ds(I,J)) + &
-          (sh_Ds(Im1,J) + sh_Ds(I,Jm1))))**2 ) ) ! H&D eqn 9
+        if (j.gt.1) then
+          del_sh(i,j) = sqrt(sh_Dd(i,j)**2 + I_EC2 * (sh_Dt(i,j)**2 + &
+            (0.25_wp * ((sh_Ds(Im1,Jm1) + sh_Ds(I,J)) + &
+            (sh_Ds(Im1,J) + sh_Ds(I,Jm1))))**2 ) ) ! H&D eqn 9
+        else
+          ! no q-points on the southern boundary (no flow across it), the shearing strain there is zero
+          del_sh(i,j) = sqrt(sh_Dd(i,j)**2 + I_EC2 * (sh_Dt(i,j)**2 + &
+            (0.25_wp * (sh_Ds(I,J) + sh_Ds(Im1,J)))**2 ) ) ! H&D eqn 9
+        endif
 
         if (max(del_sh(i,j), del_sh_min_pr(i,j)*pres_mice(i,j)) /=0._wp) then
           zeta(i,j) = 0.5_wp*pres_mice(i,j)*mice(i,j) / &
@@ -654,9 +660,14 @@ subroutine sic_dyn(dt, f_sic, h_sic_mean, h_snow_mean, uo, vo, tauxa, tauya, ssh
           fxic(I,j) = fxic(I,j) + fxic_now
           fxic_d(I,j) = fxic_d(I,j) + mask_u(I,j) * 1._wp/dx(j) * (str_d(ip1,j) - str_d(i,j))
           fxic_t(I,j) = fxic_t(I,j) + mask_u(I,j) * 1._wp/dy *(dy**2* str_t(ip1,j) - dy**2* str_t(i,j) ) / (dx(j)*dy) 
+          ! shearing term of fxic_now
+          if (j.gt.1) then
+            fxic_s(I,j) = fxic_s(I,j) + mask_u(I,j) * 1._wp/dx(j) *(dxv(J)**2*str_s(I,J) - dxv(J-1)**2*str_s(I,J-1)) / (dx(j)*dy) 
+          else
+            fxic_s(I,j) = fxic_s(I,j) + mask_u(I,j) * 1._wp/dx(j) *(dxv(J)**2*str_s(I,J)) / (dx(j)*dy) 
+          endif
         endif
 
-        if (j.gt.1) fxic_s(I,j) = fxic_s(I,j) + mask_u(I,j) * 1._wp/dx(j) *(dxv(j)**2*str_s(I,J) - dxv(j)**2*str_s(I,J-1)) / (dx(j)*dy) 
         !   This is a quasi-implicit timestep of Coriolis, followed by an explicit
         ! update of the other terms and an implicit bottom drag calculation.
         uio_C =  mask_u(I,j) * ( mi_u(I,j) * &
