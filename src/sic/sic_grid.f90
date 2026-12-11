@@ -41,6 +41,7 @@ module sic_grid
   real(wp) :: dy     !! latitudinal grid-cell width [m]
   real(wp) :: rdy    !! reverse of dy [1/m]
   real(wp) :: h1     !! thickness of top ocean layer [m]
+  real(wp) :: rho_ocn  !! reference density of sea water of the ocean model [kg/m3]
   real(wp), dimension(:), allocatable :: s   !! sine of latitude at cell centers []
   real(wp), dimension(:), allocatable :: sv  !! sine of latitude at cell edges []
   real(wp), dimension(:), allocatable :: ds  !! Delta(s) []
@@ -75,12 +76,13 @@ contains
   !   Subroutine :  s i c _ g r i d _ i n i t 
   !   Purpose    :  initialize sea ice grid
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine sic_grid_init(f_ocn, dz1)
+  subroutine sic_grid_init(f_ocn, dz1, rho0)
 
     implicit none
 
     real(wp), dimension(:,:), intent(in) :: f_ocn
     real(wp), intent(in) :: dz1
+    real(wp), intent(in) :: rho0
 
     integer :: i, j, ip1
     real(wp) :: th0, th1, s0, s1, theta, thv, dth, deg_to_rad
@@ -89,6 +91,7 @@ contains
     maxi = ni   
     maxj = nj 
     h1 = dz1
+    rho_ocn = rho0
     
     ! allocate variables
     allocate(s(0:maxj))

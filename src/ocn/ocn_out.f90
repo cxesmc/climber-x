@@ -1906,7 +1906,7 @@ contains
         enddo
       enddo
       ! buoyancy from sea ice export
-      buoySi_NA(n) = ocn%buoy_sic_NA(n)
+      buoySi_NA(n) = ocn%buoy_sic_NA(n)*dt  ! N, times dt as the other components above
       ! sum
       buoy_NA(n) = buoyT_NA(n) + buoyS_NA(n) 
     enddo

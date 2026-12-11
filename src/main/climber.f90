@@ -77,7 +77,7 @@ program climber
   use ocn_def, only: ocn_class
   use ocn_out, only: ocn_diag, ocn_diag_init
   use ocn_params, only: n_tracers_tot, n_tracers_bgc, n_tracers_ocn, n_tracers_trans, idx_tracers_trans
-  use ocn_params, only: ocn_runoff_dist_par_load
+  use ocn_params, only: ocn_runoff_dist_par_load, rho0
 
   use bgc_model, only: bgc_ini, bgc_update, bgc_end, bgc_write_restart
   use bgc_def, only : bgc_class, bgc_ntra
@@ -296,9 +296,9 @@ program climber
     ! Initialise sea ice model
     if (flag_sic) then
        if (allocated(ocn%grid%dz)) then
-         call sic_init(sic,geo%f_ocn,ocn%grid%dz(ocn%grid%nk))
+         call sic_init(sic,geo%f_ocn,ocn%grid%dz(ocn%grid%nk),rho0)
        else
-         call sic_init(sic,geo%f_ocn,10._wp)
+         call sic_init(sic,geo%f_ocn,10._wp,1025._wp)
        endif
        call sic_diag_init
     endif

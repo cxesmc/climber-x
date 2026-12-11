@@ -28,7 +28,8 @@ module ebal_sic_mod
    use precision, only : wp
    use control, only: check_energy, check_water
    use constants, only : Le, Lf, Ls, q_sat_i, dqsat_dt_i
-   use constants, only : cap_a, cap_w, rho_a, rho_w, emis_snow, sigma, T0
+   use constants, only : cap_a, cap_w, rho_a, emis_snow, sigma, T0
+   use sic_grid, only : rho_ocn
    use sic_params, only : rho_sic, rho_snow, dt, emis_sic, lambda_sic, lambda_snow, h_k_crit, u_star
 
    implicit none
@@ -67,6 +68,7 @@ contains
     real(wp) :: num_lh, num_sh, num_sw, num_lw, denom_lh, denom_sh, denom_lw
     real(wp) :: f_sh, f_e, f_lh, f_lw, f_g, qsat, dqsatdT, h_snow_tmp, h_sic_tmp
     real(wp) :: energy_cons_top, energy_cons_bot, water_cons
+    real(wp) :: flx_subl  ! heat to the ocean from sublimation in excess of the available snow and ice [W/m2]
 
     real(wp), parameter :: Ch = 0.0058  ! exchange coefficient, McPhee 1992 
     real(wp), parameter :: e = exp(1._wp)
@@ -130,6 +132,7 @@ contains
     dh_snow = 0._wp
     dh_sic = 0._wp
     flx_ocn = 0._wp
+    flx_subl = 0._wp
     fw_ocn = 0._wp
     flux_melt = 0._wp
     flux_snowmelt_top = 0._wp
@@ -150,7 +153,7 @@ contains
         dh_snow = -h_snow  ! m
         if (h_sic+dh_sic .lt. 0._wp) then
           ! not enough ice to sublimate, evaporate from ocean and correct heat flux for (Ls-Le) difference
-          flx_ocn = flx_ocn - (h_sic + dh_sic)*rho_sic/dt * (Ls-Le)  ! W/m2
+          flx_subl = flx_subl - (h_sic + dh_sic)*rho_sic/dt * (Ls-Le)  ! W/m2
           dh_sic = -h_sic  ! m
         endif
       endif
@@ -183,7 +186,7 @@ contains
         dh_snow = -h_snow  ! m
         if (h_sic+dh_sic .lt. 0._wp) then
           ! not enough ice to sublimate, evaporate from ocean and correct heat flux for (Ls-Le) difference
-          flx_ocn = flx_ocn - (h_sic + dh_sic)*rho_sic/dt * (Ls-Le)  ! W/m2
+          flx_subl = flx_subl - (h_sic + dh_sic)*rho_sic/dt * (Ls-Le)  ! W/m2
           dh_sic = -h_sic  ! m
         endif
       endif
@@ -215,7 +218,7 @@ contains
 
     ! ice ablation/accretion from bottom
     ! ocean heat flux, formulation from McPhee 1992, Weaver 2001 
-    flx_ocn = flx_ocn + Ch*u_star * rho_w*cap_w * (t_freeze - t_ocn)
+    flx_ocn = flx_ocn + Ch*u_star * rho_ocn*cap_w * (t_freeze - t_ocn)
     ! net heat flux at the lower sea ice boundary
     ! used for ablation or accretion (if flux positive or negative, respectively)
     flux_bot_net = g - flx_ocn
@@ -243,6 +246,10 @@ contains
         flx_ocn = flx_ocn + flux_excess  ! W/m2
       endif
     endif
+
+    ! the (Ls-Le) excess of sublimation taken from the ocean goes directly to the ocean,
+    ! after the bottom energy balance, so that it is not spent on accretion at the ice base
+    flx_ocn = flx_ocn + flx_subl  ! W/m2
 
     flx_sh  = sh
     flx_lwu = lw
@@ -275,7 +282,7 @@ contains
         print *,'flux_melt',flux_melt
         print *,'flux_snowmelt_top,flux_sicmelt_top',flux_snowmelt_top,flux_sicmelt_top
         print *,'flux_bot_net',flux_bot_net
-        print *,'flx_ocn',flx_ocn,Ch*u_star * rho_w*cap_w * (t_freeze - t_ocn)
+        print *,'flx_ocn',flx_ocn,Ch*u_star * rho_ocn*cap_w * (t_freeze - t_ocn)
         print *,'flux_snowmelt_bot,flux_sicmelt_bot',flux_snowmelt_bot,flux_sicmelt_bot
         print *,'h_sic,h_snow',h_sic,h_snow
         print *,'dh_sic,dh_snow',dh_sic,dh_snow
@@ -283,7 +290,7 @@ contains
       endif
 
       energy_cons_bot = g &
-      - flx_ocn      &
+      - (flx_ocn-flx_subl) &
       - flux_snowmelt_bot - flux_sicmelt_bot 
 
       if( abs(energy_cons_bot) .gt. 1.d-10 ) then

@@ -38,7 +38,7 @@ module sic_params
   real(wp) :: h_snow_min
   real(wp) :: h_sic_max
   real(wp) :: h_snow_max
-  real(wp) :: i_ice_albedo
+  integer :: i_ice_albedo
   real(wp) :: alb_sic_vis
   real(wp) :: alb_sic_nir
   real(wp) :: c_alb_sic
@@ -79,8 +79,6 @@ module sic_params
                                         ! with the grid-mean ice mass; if false, unscaled (Hibler 1979, SIS2)
     real(wp) :: EC = 2.0                ! The ellipticity coefficient for the plastic yield curve in the sea-ice rheology.  
                                         ! For an infinite ellipticity (i.e., a cavitating fluid rheology), use 0. units="Nondim"
-    real(wp) :: Rho_ocean = 1030.       ! The nominal density of sea water [kg m-3].
-    real(wp) :: Rho_ice = 905.          ! The nominal density of sea ice [kg m-3].
     real(wp) :: drag_bg_vel2 = 0.0      ! A background (subgridscale) velocity for drag with the ocean squared [m2 s-2].  This is always 0 for now.
     real(wp) :: Tdamp = -0.2            ! The damping timescale associated with the elastic terms in the sea-ice dynamics equations (if positive) 
                                         ! or the fraction of DT_ICE_DYNAMICS (if negative). units="s or nondim"
@@ -161,6 +159,10 @@ contains
     call nml_read(filename,"sic_par","rho_snow",rho_snow)
     call nml_read(filename,"sic_par","l_snow_ice",l_snow_ice)
     call nml_read(filename,"sic_par","i_ice_albedo",i_ice_albedo)
+    if (i_ice_albedo.ne.1 .and. i_ice_albedo.ne.2) then
+      print *,'ERROR: i_ice_albedo must be 1 or 2, is ',i_ice_albedo
+      stop
+    endif
     call nml_read(filename,"sic_par","alb_sic_vis",alb_sic_vis)
     call nml_read(filename,"sic_par","alb_sic_nir",alb_sic_nir)
     call nml_read(filename,"sic_par","c_alb_sic",c_alb_sic)
@@ -213,7 +215,7 @@ contains
     call nml_read(filename,"sic_par","project_f_sic   ", dyn_par%project_f_sic) 
     call nml_read(filename,"sic_par","evp_sub_steps   ", dyn_par%evp_sub_steps)
     call nml_read(filename,"sic_par","cfl_fac         ", dyn_par%cfl_fac)
-    dyn_par%p0_rho = dyn_par%p0 / dyn_par%Rho_ice
+    dyn_par%p0_rho = dyn_par%p0 / rho_sic
 
     return
 
