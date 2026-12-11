@@ -202,4 +202,3 @@
 | xz | latv, zlevw, mon, time | 10**10 kg/s | mean meridional mass streamfunction |
 | zs | lon, lat, st, time | m | surface elevation for each macro surface type |
 | zsa | lon, lat, time | m | grid cell average surface elevation |
-| zsa_smooth | lon, lat, time | m | grid cell average smoothed surface elevation |
