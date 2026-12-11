@@ -28,7 +28,7 @@ module lnd_model
     use precision, only : wp
     use constants, only : T0, sigma, rho_w
     use timer, only : doy, year, year_now, sec_day, sec_year, dt_lnd, nday_year, nmon_year
-    use timer, only : time_soy_lnd, time_eoy_lnd, time_eom_lnd
+    use timer, only : time_soy_lnd, time_eoy_lnd, time_som_lnd, time_eom_lnd, mon
     use climber_grid, only : ni, nj, lon, lat, area
     use control, only : out_dir, lnd_restart, restart_in_dir, check_water, in_dir
     use lnd_grid, only : lnd_grid_init
@@ -78,6 +78,7 @@ contains
     real(wp) :: global_burc, global_burc13, global_burc14
     real(wp) :: burc, burc13, burc14
     real(wp) :: lnd_cell_area, weath_carb_glob, weath_sil_glob
+    real(wp) :: area_bur, f_c
 
 
     time_call_veg    = (mod(doy,dt_day_v) .eq. 0)
@@ -211,6 +212,9 @@ contains
          lnd%l0d%Cflx_burial    = (global_burc   - lnd%l0d%burc)   ! kgC/yr
          lnd%l0d%C13flx_burial  = (global_burc13 - lnd%l0d%burc13) ! kgC/yr
          lnd%l0d%C14flx_burial  = (global_burc14 - lnd%l0d%burc14) ! kgC/yr
+         lnd%l0d%Cbur_rel   = 0._wp
+         lnd%l0d%C13bur_rel = 0._wp
+         lnd%l0d%C14bur_rel = 0._wp
        else
          ! no burial
          lnd%l0d%Cflx_burial    = 0._wp  
@@ -220,9 +224,10 @@ contains
          lnd%l0d%Cflx_atm_lnd    = lnd%l0d%Cflx_atm_lnd   - (global_burc   - lnd%l0d%burc)   ! kgC/yr
          lnd%l0d%C13flx_atm_lnd  = lnd%l0d%C13flx_atm_lnd - (global_burc13 - lnd%l0d%burc13) ! kgC/yr
          lnd%l0d%C14flx_atm_lnd  = lnd%l0d%C14flx_atm_lnd - (global_burc14 - lnd%l0d%burc14) ! kgC/yr
-         lnd%l2d(:,:)%Cflx_atm_lnd    = lnd%l2d(:,:)%Cflx_atm_lnd   - (global_burc   - lnd%l0d%burc)   / dt_lnd / sum(area(:,:)) ! kgC/s
-         lnd%l2d(:,:)%C13flx_atm_lnd  = lnd%l2d(:,:)%C13flx_atm_lnd - (global_burc13 - lnd%l0d%burc13) / dt_lnd / sum(area(:,:)) ! kgC/s
-         lnd%l2d(:,:)%C14flx_atm_lnd  = lnd%l2d(:,:)%C14flx_atm_lnd - (global_burc14 - lnd%l0d%burc14) / dt_lnd / sum(area(:,:)) ! kgC/s
+         ! same release as a rate for the 2D flux, applied at every end of month of the following year (below)
+         lnd%l0d%Cbur_rel   = (global_burc   - lnd%l0d%burc)   / sec_year ! kgC/s
+         lnd%l0d%C13bur_rel = (global_burc13 - lnd%l0d%burc13) / sec_year ! kgC/s
+         lnd%l0d%C14bur_rel = (global_burc14 - lnd%l0d%burc14) / sec_year ! kgC/s
        endif
 
        ! save total land carbon for next year
@@ -233,6 +238,33 @@ contains
        lnd%l0d%burc   = global_burc    
        lnd%l0d%burc13 = global_burc13  
        lnd%l0d%burc14 = global_burc14  
+     endif
+
+     ! with l_burial=F the carbon reaching the burial layer is released to the atmosphere. The global flux above
+     ! takes it in the year it is buried; the 2D flux, which is recomputed at every end of month, gets the rate of
+     ! the last completed year, spread uniformly over the land area that holds soil carbon (veg, ice, shelf, lake)
+     if (time_eom_lnd .and. .not.soilc_par%l_burial) then
+       area_bur = 0._wp
+       do j=1,ny
+         do i=1,nx
+           if (lnd%l2d(i,j)%mask_lnd.eq.1) then
+             f_c = lnd%l2d(i,j)%f_veg+lnd%l2d(i,j)%f_ice_grd+lnd%l2d(i,j)%f_shelf+lnd%l2d(i,j)%f_lake
+             area_bur = area_bur + area(i,j)*f_c
+           endif
+         enddo
+       enddo
+       if (area_bur.gt.0._wp) then
+         do j=1,ny
+           do i=1,nx
+             if (lnd%l2d(i,j)%mask_lnd.eq.1) then
+               f_c = (lnd%l2d(i,j)%f_veg+lnd%l2d(i,j)%f_ice_grd+lnd%l2d(i,j)%f_shelf+lnd%l2d(i,j)%f_lake) * area(i,j)/area_bur
+               lnd%l2d(i,j)%Cflx_atm_lnd   = lnd%l2d(i,j)%Cflx_atm_lnd   - lnd%l0d%Cbur_rel  *f_c ! kgC/s
+               lnd%l2d(i,j)%C13flx_atm_lnd = lnd%l2d(i,j)%C13flx_atm_lnd - lnd%l0d%C13bur_rel*f_c ! kgC/s
+               lnd%l2d(i,j)%C14flx_atm_lnd = lnd%l2d(i,j)%C14flx_atm_lnd - lnd%l0d%C14bur_rel*f_c ! kgC/s
+             endif
+           enddo
+         enddo
+       endif
      endif
 
      ! average land-atmosphere carbon flux
@@ -758,7 +790,7 @@ contains
                        lnd%num_lh,lnd%num_sh,lnd%num_sw,lnd%num_lw,lnd%denom_lh,lnd%denom_sh,lnd%denom_lw, &
                        lnd%f_sh,lnd%f_e,lnd%f_t,lnd%f_le,lnd%f_lt,lnd%f_lw,lnd%lh_ecan,lnd%qsat_e,lnd%dqsatdT_e,lnd%qsat_t,lnd%dqsatdT_t, &
                        lnd%energy_cons_surf2, &
-                       lnd%w_w,lnd%w_w_iso,lnd%wilt,lnd%evap_can_iso,lnd%subl_can_iso, &
+                       lnd%w_w,lnd%w_w_iso,lnd%wilt,lnd%root_frac,lnd%evap_can_iso,lnd%subl_can_iso, &
                        lnd%evap_surface_iso,lnd%transpiration_iso,lnd%et_iso)
       endif
 
@@ -823,7 +855,7 @@ contains
        ! update water content of the soil profile
        call soil_hydro(lnd%frac_surf,lnd%mask_snow(is_veg),lnd%f_sub_soil,lnd%theta_sat, &
                       lnd%k_sat,lnd%k_exp,lnd%psi_exp,lnd%kappa_int,lnd%psi, &
-                      lnd%transpiration,lnd%evap_surface,lnd%infiltration,lnd%wilt, &
+                      lnd%transpiration,lnd%evap_surface,lnd%infiltration,lnd%wilt,lnd%root_frac, &
                       lnd%w_snow(is_veg),lnd%w_w,lnd%w_i, &
                       lnd%theta_w,lnd%theta_i,lnd%theta,lnd%theta_w_cum,lnd%theta_i_cum,lnd%theta_fire_cum, &
                       lnd%drainage,lnd%runoff_exc, &
@@ -853,9 +885,10 @@ contains
       ! potential evapotranspiration
       call calculate_pet(lnd%frac_surf, lnd%t2m, lnd%q2m, lnd%pressure, lnd%swnet, lnd%lwdown, lnd%flx_lwu, lnd%r_a, &    ! in
                           lnd%pet)      ! out
-      ! cumulative water deficit
-      if (time_soy_lnd) then
-        lnd%cwd_mon(:) = 0._wp
+      ! cumulative water deficit, carried over from month to month (and across the year boundary),
+      ! it only goes back to zero when precipitation exceeds PET; cwd_mon(m) is the value at the end of month m
+      if (time_som_lnd) then
+        lnd%cwd_mon(mon) = lnd%cwd_mon(modulo(mon-2,nmon_year)+1)
       endif
       call calculate_cwd(lnd%frac_surf, lnd%rain, lnd%snow, lnd%pet, &      ! in
                           lnd%cwd_mon)      ! out
@@ -1252,12 +1285,12 @@ end subroutine lnd_update
                 lnd%l2d(i,j)%k_exp(k) = soil_par%k_exp_u   
              endif
           else
+             ! k_exp is needed for the field capacity
+             lnd%l2d(i,j)%k_exp(k) = 2*nint(mineral(i,j)%Bi)+3
              ! field capacity
              lnd%l2d(i,j)%theta_field(k) = lnd%l2d(i,j)%theta_sat(k) * (0.1_wp / (86400._wp * lnd%l2d(i,j)%k_sat(k)))**(1._wp/lnd%l2d(i,j)%k_exp(k))
              ! wilting point
              lnd%l2d(i,j)%theta_wilt(k) = lnd%l2d(i,j)%theta_sat(k) * (hydro_par%p_psi_min / lnd%l2d(i,j)%psi_sat(k))**(1._wp/lnd%l2d(i,j)%psi_exp(k))
-
-             lnd%l2d(i,j)%k_exp(k) = 2*nint(mineral(i,j)%Bi)+3
           endif
           
           ! thermal properties
@@ -1365,6 +1398,9 @@ end subroutine lnd_update
       lnd%l0d%burc = 0._wp
       lnd%l0d%burc13 = 0._wp
       lnd%l0d%burc14 = 0._wp
+      lnd%l0d%Cbur_rel   = 0._wp
+      lnd%l0d%C13bur_rel = 0._wp
+      lnd%l0d%C14bur_rel = 0._wp
 
       lnd%l0d%weath_scale = 1._wp
 
@@ -1835,6 +1871,7 @@ end subroutine lnd_update
         allocate(lnd%l2d(i,j)%et                (nsurf))
         allocate(lnd%l2d(i,j)%pet               (nsurf))
         allocate(lnd%l2d(i,j)%cwd_mon           (nmon_year))
+        lnd%l2d(i,j)%cwd_mon = 0._wp   ! not in the restart, starts from zero
         allocate(lnd%l2d(i,j)%flx_sh            (nsurf))
         allocate(lnd%l2d(i,j)%flx_lh            (nsurf))
         allocate(lnd%l2d(i,j)%flx_g             (nsurf))
@@ -2241,6 +2278,9 @@ end subroutine lnd_update
    call nc_write(fnm,"burc",  l0d%burc,dim1="p",long_name="total buried carbon",ncid=ncid)
    call nc_write(fnm,"burc13",l0d%burc13,dim1="p",long_name="total buried carbon 13",ncid=ncid)
    call nc_write(fnm,"burc14",l0d%burc14,dim1="p",long_name="total buried carbon 14",ncid=ncid)
+   call nc_write(fnm,"Cbur_rel",  l0d%Cbur_rel,  dim1="p",long_name="release of buried carbon to the atmosphere (l_burial=F), last year",units="kgC/s",ncid=ncid)
+   call nc_write(fnm,"C13bur_rel",l0d%C13bur_rel,dim1="p",long_name="release of buried carbon 13 to the atmosphere (l_burial=F), last year",units="kgC/s",ncid=ncid)
+   call nc_write(fnm,"C14bur_rel",l0d%C14bur_rel,dim1="p",long_name="release of buried carbon 14 to the atmosphere (l_burial=F), last year",units="kgC/s",ncid=ncid)
 
    call nc_write(fnm,"weath_scale",  l0d%weath_scale,dim1="p",long_name="weathering scaling factor to match alkalinity input into the ocean",ncid=ncid)
 
@@ -3073,6 +3113,16 @@ end subroutine lnd_update
     call nc_read(fnm,"burc",  l0d%burc,ncid=ncid)
     call nc_read(fnm,"burc13",l0d%burc13,ncid=ncid)
     call nc_read(fnm,"burc14",l0d%burc14,ncid=ncid)
+    ! older restarts have no burial release rate, it is then 0 until the end of the first year
+    if (nc_exists_var(fnm,"Cbur_rel")) then
+      call nc_read(fnm,"Cbur_rel",  l0d%Cbur_rel,  ncid=ncid)
+      call nc_read(fnm,"C13bur_rel",l0d%C13bur_rel,ncid=ncid)
+      call nc_read(fnm,"C14bur_rel",l0d%C14bur_rel,ncid=ncid)
+    else
+      l0d%Cbur_rel   = 0._wp
+      l0d%C13bur_rel = 0._wp
+      l0d%C14bur_rel = 0._wp
+    endif
 
     call nc_read(fnm,"weath_scale",  l0d%weath_scale,ncid=ncid)
 

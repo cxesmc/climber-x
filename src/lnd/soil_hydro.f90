@@ -32,7 +32,7 @@ module soil_hydro_mod
   use lnd_grid, only : dz, rdz_neg, rdz_pos, nl
   use lnd_grid, only : nsurf, nveg, npft, nsoil, flag_veg, is_veg, flag_pft
   use lnd_params, only : dt, rdt
-  use lnd_params, only : pft_par, hydro_par, snow_par
+  use lnd_params, only : hydro_par, snow_par
   use tridiag, only : tridiag_solve
   use wiso_params, only : l_wiso, nwiso, i_o18, Rstd
 
@@ -49,7 +49,7 @@ contains
   !              :  by solving the tridiagonal system
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine soil_hydro(frac_surf,mask_snow,f_sub_soil,theta_sat,k_sat,k_exp,psi_exp,kappa_int,psi, &
-                       transpiration,evap_surface,infiltration,wilt, &
+                       transpiration,evap_surface,infiltration,wilt,root_frac, &
                        w_snow,w_w,w_i,theta_w,theta_i,theta,theta_w_cum,theta_i_cum,theta_fire_cum, &
                        drainage,runoff_exc, &
                        transpiration_iso,evap_surface_iso,infiltration_iso, &
@@ -65,6 +65,7 @@ contains
     integer, dimension(:), intent(in) :: psi_exp, k_exp
     real(wp), dimension(:), intent(in) :: transpiration, evap_surface
     real(wp), dimension(:,:), intent(in) :: wilt
+    real(wp), dimension(:,:), intent(in) :: root_frac   ! actual root distribution (adjusted to the active layer if lroot_frac)
     real(wp), intent(inout) :: w_snow
     real(wp), dimension(:), intent(inout) :: w_w, w_i, theta_w, theta_i, theta, theta_w_cum, theta_i_cum
     real(wp), intent(inout) :: theta_fire_cum
@@ -133,15 +134,15 @@ contains
       endif
       ! transpiration from vegetation
       if( flag_pft(n) .eq. 1 ) then
-       wilt_tot = sum(wilt(:,n) * pft_par%root_frac(:,n))
+       wilt_tot = sum(wilt(:,n) * root_frac(:,n))
        do k=1,nl
         e(k) = e(k) &
-             + (transpiration(n) * pft_par%root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) & ! kg/m2/s
+             + (transpiration(n) * root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) & ! kg/m2/s
              * frac_surf(n)/f_veg
         if (l_wiso) then
           do iso=1,nwiso
             e_iso(k,iso) = e_iso(k,iso) &
-                         + (transpiration_iso(n,iso) * pft_par%root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) &
+                         + (transpiration_iso(n,iso) * root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) &
                          * frac_surf(n)/f_veg
           enddo
         endif

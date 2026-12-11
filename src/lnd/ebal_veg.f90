@@ -33,7 +33,6 @@ module ebal_veg_mod
    use lnd_grid, only : npft, nsurf, nveg, nl, z, flag_veg, i_bare, flag_pft
    use lnd_params, only : dt, rdt
    use lnd_params, only : surf_par, l_diurnal_cycle
-   use lnd_params, only : pft_par
    use wiso_params, only : l_wiso, nwiso, i_o18, Rstd
 
    implicit none
@@ -693,7 +692,7 @@ contains
                          num_lh, num_sh, num_sw, num_lw, denom_lh, denom_sh, denom_lw, &
                          f_sh, f_e, f_t, f_le, f_lt, f_lw, lh_ecan, qsat_e, dqsatdT_e, qsat_t, dqsatdT_t, &
                          energy_cons_surf2, &
-                         w_w,w_w_iso,wilt,evap_canopy_iso,subl_canopy_iso, &
+                         w_w,w_w_iso,wilt,root_frac,evap_canopy_iso,subl_canopy_iso, &
                          evap_surface_iso,transpiration_iso,et_iso)
 
     implicit none
@@ -713,6 +712,7 @@ contains
     ! water-isotope siblings (always passed; values are 0 unless l_wiso=.true.)
     real(wp), dimension(:),   intent(in)    :: w_w
     real(wp), dimension(:,:), intent(in)    :: w_w_iso, wilt
+    real(wp), dimension(:,:), intent(in)    :: root_frac   ! actual root distribution, as in soil_hydro
     real(wp), dimension(:,:), intent(in)    :: evap_canopy_iso, subl_canopy_iso
     real(wp), dimension(:,:), intent(inout) :: evap_surface_iso, transpiration_iso, et_iso
 
@@ -789,13 +789,13 @@ contains
             ! transpiration: outflow at root-weighted soil ratio, inflow (condensation) at Rstd
             if (flag_pft(n) .eq. 1) then
               if (transpiration(n) .ge. 0._wp) then
-                wilt_tot = sum(wilt(:,n) * pft_par%root_frac(:,n))
+                wilt_tot = sum(wilt(:,n) * root_frac(:,n))
                 r_xylem(iso) = 0._wp
                 if (wilt_tot.gt.1.e-20_wp) then
                   do k=1,nl
                     if (w_w(k).gt.0._wp) then
                       r_xylem(iso) = r_xylem(iso) &
-                                    + pft_par%root_frac(k,n) * wilt(k,n) * w_w_iso(k,iso)/w_w(k) / wilt_tot
+                                    + root_frac(k,n) * wilt(k,n) * w_w_iso(k,iso)/w_w(k) / wilt_tot
                     endif
                   enddo
                 endif

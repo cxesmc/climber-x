@@ -157,7 +157,7 @@ contains
     real(wp), intent(inout) :: cwd_mon(:)     ! monthly cumulative water deficit [kg/m2]
 
     integer :: n
-    real(wp) :: prc_daily, pet_daily
+    real(wp) :: prc_daily, pet_daily, f_lnd
 
     prc_daily = 0.0_wp
     pet_daily = 0.0_wp
@@ -172,7 +172,14 @@ contains
       end if
     end do
 
-    ! Accumulate monthly totals [kg/m2 or mm]
+    ! frac_surf are grid-cell fractions, normalize to the land part of the cell
+    f_lnd = sum(frac_surf(1:nsurf))
+    if (f_lnd > 0.0_wp) then
+      prc_daily = prc_daily / f_lnd
+      pet_daily = pet_daily / f_lnd
+    end if
+
+    ! Accumulate [kg/m2 or mm]
     cwd_mon(mon) = max(0._wp, cwd_mon(mon) + pet_daily - prc_daily)
 
     return

@@ -291,8 +291,7 @@
     i_bio_lim = 0               ! bioclimatic limits:
                                 ! 0 = outside t_cmon_min, t_cmon_max, gdd5_min or theta_w_max the minimum disturbance rate is multiplied by 100
                                 ! 1 = only t_cmon_min (frost kill) and theta_w_max multiply the disturbance rate by 100; t_cmon_max and gdd5_min only block
-                                !     expansion (establishment), plus carbon starvation mortality gamma_cb_max*(1-NPP/NPP_crit) where
-                                !     NPP_crit is the NPP needed to sustain LAI=lai_min
+                                !     expansion (establishment), plus carbon starvation mortality gamma_cb_max*(1-NPP/NPP_crit) where NPP_crit is the NPP needed to sustain LAI=lai_min
     gamma_cb_max = 0.2          ! 1/yr, maximum carbon starvation mortality rate (only for i_bio_lim==1)
     sai_scale    = 0.1          ! scale factor for calculation of stem area index from balanced leaf are index
     veg_h_min = 0.3             ! m, minimum height of vegetation

@@ -39,6 +39,7 @@ module lnd_def
       real(wp) :: n2o_emis
       real(wp) :: landc, landc13, landc14
       real(wp) :: burc, burc13, burc14
+      real(wp) :: Cbur_rel, C13bur_rel, C14bur_rel   !! release of buried carbon to the atmosphere when l_burial=F, last year's rate [kgC/s]
       real(wp) :: weath_scale
       real(wp) :: weath_carb_avg, weath_sil_avg
     end type 

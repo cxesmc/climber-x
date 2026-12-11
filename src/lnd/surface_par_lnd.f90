@@ -768,6 +768,8 @@ contains
     real(wp) :: u_star, Re
     real(wp) :: log_m, log_h, Ch_neutral
     real(wp) :: Ri_new, w_Ri
+    real(wp) :: f_pft, t_skin_n, t_skin_pft
+    logical :: l_bare_ref
     
     real(wp), parameter :: nu = 1.461e-5    ! kinematic molecular viscosity (m2/s)
 
@@ -779,9 +781,24 @@ contains
       w_Ri = 1._wp
     endif
 
+    ! r_a(i_bare) is also the reference for the below-canopy resistance r_a_can, so it is needed whenever
+    ! there is vegetation, even if the bare soil fraction itself is zero (fully vegetated cell). In that case
+    ! the bare tile has no skin temperature of its own and the mean PFT skin temperature is used for Ri.
+    f_pft = sum(frac_surf(1:npft))
+    t_skin_pft = 0._wp
+    if (f_pft.gt.0._wp) t_skin_pft = sum(t_skin(1:npft)*frac_surf(1:npft))/f_pft
+
     do n=1,nsurf
 
-      if( frac_surf(n) .gt. 0._wp ) then
+      l_bare_ref = (n.eq.i_bare .and. frac_surf(n).le.0._wp .and. f_pft.gt.0._wp)
+
+      if( frac_surf(n) .gt. 0._wp .or. l_bare_ref ) then
+
+        if (l_bare_ref) then
+          t_skin_n = t_skin_pft
+        else
+          t_skin_n = t_skin(n)
+        endif
 
         if( n .eq. i_ice ) then
           hsnow = h_snow(is_ice)
@@ -838,7 +855,7 @@ contains
         Ch_neutral = log_m * log_h 
 
         ! Richardson number.  Relaxed towards its instantaneous value over tau_Ri rather than reset every step, needed for stability 
-        Ri_new = g * z_sfl * (1._wp - t_skin(n) / tatm(n)) / wind(n)**2 
+        Ri_new = g * z_sfl * (1._wp - t_skin_n / tatm(n)) / wind(n)**2 
         Ri(n) = Ri(n) + w_Ri*(Ri_new - Ri(n))
 
         if( l_neutral ) then
