@@ -316,6 +316,10 @@ subroutine ocn_par_load(filename)
     davis_tf_fix = -999._wp
     call nml_read(filename,"ocn_par","davis_tf_fix",davis_tf_fix)
     call nml_read(filename,"ocn_par","n_isl",n_isl)
+    if (n_isl.gt.size(lon_isl)) then
+      print *,'ERROR: n_isl > maximum number of islands (size of lon_isl/lat_isl)',n_isl,size(lon_isl)
+      stop
+    endif
     call nml_read(filename,"ocn_par","lon_isl",lon_isl)
     call nml_read(filename,"ocn_par","lat_isl",lat_isl)
     call nml_read(filename,"ocn_par","dbl",dbl)
@@ -434,15 +438,13 @@ subroutine ocn_par_load(filename)
     endif
 
     call nml_read(filename,"ocn_par","l_hosing",l_hosing)
+    hosing_domain_name(:) = ""   ! entries not given in the namelist stay empty
     call nml_read(filename,"ocn_par","hosing_domain_name",hosing_domain_name)
+    ! count the domains given (at most n_hosing_domain_max, the size of hosing_domain_name)
     n_hosing_domain = 0
-    do n=1,10
+    do n=1,n_hosing_domain_max
       if (len_trim(hosing_domain_name(n)).ne.0) n_hosing_domain=n_hosing_domain+1
     enddo
-    if (n_hosing_domain>n_hosing_domain_max) then
-      print *,'ERROR: too many hosing domains, n_hosing_domain>n_hosing_domain_max',n_hosing_domain,n_hosing_domain_max
-      stop
-    endif
     call nml_read(filename,"ocn_par","i_hosing_comp",i_hosing_comp)
     call nml_read(filename,"ocn_par","hosing_comp_basin",hosing_comp_basin)
 

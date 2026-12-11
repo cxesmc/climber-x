@@ -1367,7 +1367,7 @@ contains
             vsf(2) = vsf(2) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
             flx(2) = flx(2) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             if (lat(j).gt.0._wp) then
-              ! North Atlantic north of 30N
+              ! North Atlantic (north of the equator)
               fw(8) = fw(8) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
               p_e_sic(8) = p_e_sic(8) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
               runoff(8) = runoff(8) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
@@ -1412,7 +1412,7 @@ contains
               flx(7) = flx(7) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             endif
             if (lat(j).gt.55._wp) then
-              ! North Atlantic north of 50N
+              ! North Atlantic north of 55N
               fw(9) = fw(9) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
               p_e_sic(9) = p_e_sic(9) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
               runoff(9) = runoff(9) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
@@ -1631,7 +1631,7 @@ contains
         ! difference between average 40-60N and the whole Atlantic basin south of 60N.
         ! alpha and beta are taken as constants here (value at 5 degC and 0.8 kg/m3/psu), as in the original code.
         if (bmask.eq.i_atlantic .and. k_drho.ge.k1(i,j)) then
-          area_ij = ocn%f_ocn(i,j)*ocn%grid%ocn_area(i,j)
+          area_ij = ocn%grid%ocn_area(i,j)  ! ocn_area already includes f_ocn
           if (j.ge.js_drho2 .and. j.le.jn2_drho2) then
             area_b = area_b + area_ij
             rho_b2 = rho_b2 + ocn%rho(i,j,k_drho)*area_ij
@@ -2977,7 +2977,7 @@ contains
        do i=1,maxi
          do j=1,maxj
            if (k1(i,j).ge.k1_shelf .and. k1(i,j).le.maxk) then
-             shelf = shelf + ocn%f_ocn(i,j)*ocn%grid%ocn_area(i,j) ! m2
+             shelf = shelf + ocn%grid%ocn_area(i,j) ! m2, ocn_area already includes f_ocn
            endif
          enddo
        enddo

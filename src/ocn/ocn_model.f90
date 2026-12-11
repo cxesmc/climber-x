@@ -105,7 +105,7 @@ contains
     real(wp) :: res_tot, res_adv, res_diff, res_conv          ! heat imbalance by process [W/m2]
     ! variables for ramped sub-cycling of the ocean time step (l_ocn_dt_ramp)
     integer :: nsub, n_sub_rampup=1, n_sub_cfl=1 ! sub-step index, number of substeps calculated by ramp-up routine, number adaptive substeps
-    integer :: nlev, yrs_per_lev             ! number of halving levels and years held per level
+    integer :: nlev, ilev                    ! number of halving levels and current level of the ramp
     real(wp) :: dt_full                      ! full coupling-step ocean time step [s]
     real(wp), dimension(maxi,maxj) :: ke_tau_full  ! wind kinetic energy input over the full step [J/m2]
 
@@ -157,8 +157,10 @@ contains
       !------------------------------------------------------------------------
       if (l_ocn_dt_ramp .and. year.le.ocn_dt_ramp_years) then
         nlev = nint(log(real(ocn_dt_ramp_nsub0,wp))/log(2._wp)) + 1   ! number of halving levels
-        yrs_per_lev = max(1, ocn_dt_ramp_years/nlev)                  ! years held at each level
-        n_sub_rampup = max(1, ocn_dt_ramp_nsub0 / 2**((year-1)/yrs_per_lev))
+        ilev = min(nlev-1, ((year-1)*nlev)/ocn_dt_ramp_years)         ! current level, spread evenly over ocn_dt_ramp_years
+        n_sub_rampup = max(1, ocn_dt_ramp_nsub0 / 2**ilev)
+      else
+        n_sub_rampup = 1    ! ramp finished (or off): always end at the full time step
       endif
 
     endif
@@ -213,6 +215,8 @@ contains
         else
           ocn%tau(1,i,j) = 0._wp
           ocn%tau(2,i,j) = 0._wp
+          ocn%dtau_dz2(:,i,j) = 0._wp
+          ocn%dtav_dz2(:,i,j) = 0._wp
           ocn%ke_tau(i,j) = 0._wp
         endif
       enddo
@@ -565,7 +569,7 @@ contains
     !------------------------------------------------------------------------
 
     if (l_salinity_restore) then
-      call restore_salinity(ocn%ts(:,:,:,2))
+      call restore_salinity(ocn%saln0, ocn%ts(:,:,:,2))
     endif
 
     !------------------------------------------------------------------------
@@ -621,8 +625,8 @@ contains
     type(ocn_class), intent(out) :: ocn
     real(wp), dimension(:,:), intent(in) :: f_ocn   !! ocean fraction
     real(wp), dimension(:,:), intent(in) :: z_ocn   !! 'real' ocean bathymetry [m]
-    real(wp), dimension(:,:), intent(in) :: z_ocn_max   !! 'real' ocean bathymetry [m]
-    integer, dimension(:,:), intent(in) :: mask_coast   !! 'real' ocean bathymetry [m]
+    real(wp), dimension(:,:), intent(in) :: z_ocn_max   !! maximum ocean depth in grid cell [m]
+    integer, dimension(:,:), intent(in) :: mask_coast   !! coastal ocean mask []
     real(dp), intent(in) :: ocn_vol_tot_real
     real(dp), intent(in) :: A_bering
     logical, intent(in) :: l_daily_input_save
@@ -934,6 +938,14 @@ contains
     ! leaves grid%mask_c unset and builds the levels with different round-off, which the coupling
     ! (cmn%mask_ocn_bmb, z_ocn_bmb) and the first-year volume change (ocn_vol_old) would otherwise see
     ocn%f_ocn = f_ocn
+    ocn%z_ocn_max  = z_ocn_max
+    ocn%mask_coast = mask_coast
+    ! ocean mask as set by the coupler at every start of year (needed by ocn_grid_update, e.g. island detection)
+    where (f_ocn.gt.0._wp)
+      ocn%grid%mask_ocn = 1
+    elsewhere
+      ocn%grid%mask_ocn = 0
+    endwhere
     ocn%grid%ocn_vol_tot_real = ocn_vol_tot_real
     call ocn_grid_update(ocn%f_ocn,ocn%z_ocn,ocn%grid)
 
@@ -1260,6 +1272,41 @@ contains
 
     deallocate(sst_min_act)
     deallocate(sst_max_act)
+
+    ! arrays previously missing from the deallocation
+    if (allocated(ocn%l_tracers_trans)) deallocate(ocn%l_tracers_trans)
+    if (allocated(ocn%runoff)) deallocate(ocn%runoff)
+    if (allocated(ocn%runoff_veg)) deallocate(ocn%runoff_veg)
+    if (allocated(ocn%runoff_ice)) deallocate(ocn%runoff_ice)
+    if (allocated(ocn%runoff_lake)) deallocate(ocn%runoff_lake)
+    if (allocated(ocn%melt_ice)) deallocate(ocn%melt_ice)
+    if (allocated(ocn%calving)) deallocate(ocn%calving)
+    if (allocated(ocn%bmelt)) deallocate(ocn%bmelt)
+    if (allocated(ocn%bmelt_grd)) deallocate(ocn%bmelt_grd)
+    if (allocated(ocn%bmelt_flt)) deallocate(ocn%bmelt_flt)
+    if (allocated(ocn%fw_dhdt_ice)) deallocate(ocn%fw_dhdt_ice)
+    if (allocated(ocn%sst_min)) deallocate(ocn%sst_min)
+    if (allocated(ocn%sst_max)) deallocate(ocn%sst_max)
+    if (allocated(ocn%runoff_ann)) deallocate(ocn%runoff_ann)
+    if (allocated(ocn%runoff_ann_act)) deallocate(ocn%runoff_ann_act)
+    if (allocated(ocn%daily_input_save%stressxu)) deallocate(ocn%daily_input_save%stressxu)
+    if (allocated(ocn%daily_input_save%stressyu)) deallocate(ocn%daily_input_save%stressyu)
+    if (allocated(ocn%daily_input_save%stressxv)) deallocate(ocn%daily_input_save%stressxv)
+    if (allocated(ocn%daily_input_save%stressyv)) deallocate(ocn%daily_input_save%stressyv)
+    if (allocated(ocn%daily_input_save%wind)) deallocate(ocn%daily_input_save%wind)
+    if (allocated(ocn%daily_input_save%f_sic)) deallocate(ocn%daily_input_save%f_sic)
+    if (allocated(ocn%daily_input_save%slp)) deallocate(ocn%daily_input_save%slp)
+    if (allocated(ocn%daily_input_save%p_e_sic)) deallocate(ocn%daily_input_save%p_e_sic)
+    if (allocated(ocn%daily_input_save%fw_brines)) deallocate(ocn%daily_input_save%fw_brines)
+    if (allocated(ocn%daily_input_save%runoff)) deallocate(ocn%daily_input_save%runoff)
+    if (allocated(ocn%daily_input_save%runoff_veg)) deallocate(ocn%daily_input_save%runoff_veg)
+    if (allocated(ocn%daily_input_save%runoff_ice)) deallocate(ocn%daily_input_save%runoff_ice)
+    if (allocated(ocn%daily_input_save%runoff_lake)) deallocate(ocn%daily_input_save%runoff_lake)
+    if (allocated(ocn%daily_input_save%calving)) deallocate(ocn%daily_input_save%calving)
+    if (allocated(ocn%daily_input_save%bmelt_grd)) deallocate(ocn%daily_input_save%bmelt_grd)
+    if (allocated(ocn%daily_input_save%bmelt_flt)) deallocate(ocn%daily_input_save%bmelt_flt)
+    if (allocated(ocn%daily_input_save%bmelt)) deallocate(ocn%daily_input_save%bmelt)
+    if (allocated(ocn%daily_input_save%flx)) deallocate(ocn%daily_input_save%flx)
 
    return
 

@@ -68,40 +68,40 @@ contains
     allocate(j_flux_adj_ant(maxi,2))
     allocate(j_flux_adj_pac(maxi,2))
 
-    ! find index of northern and southern boundary of Atlantic box where flux_adj_atl should be applied
-    do j=2,maxj
-     ! southern boundary
-     if ((lat(j-1).le.lat_min_flux_adj_atl) .and. (lat(j).ge.lat_min_flux_adj_atl)) then
-        j_flux_adj_atl(:,1) = j
-     endif
-     ! northern boundary
-     if ((lat(j-1).le.lat_max_flux_adj_atl) .and. (lat(j).ge.lat_max_flux_adj_atl)) then
-        j_flux_adj_atl(:,2) = j-1
-     endif
+    ! find index of northern and southern boundary of box where flux_adj_atl should be applied:
+    ! all rows with centre inside [lat_min_flux_adj_atl,lat_max_flux_adj_atl] (empty range if none)
+    j_flux_adj_atl(:,1) = maxj+1
+    j_flux_adj_atl(:,2) = 0
+    do j=1,maxj
+      if (lat(j).ge.lat_min_flux_adj_atl .and. lat(j).le.lat_max_flux_adj_atl) then
+        j_flux_adj_atl(:,1) = min(j_flux_adj_atl(1,1),j)
+        j_flux_adj_atl(:,2) = max(j_flux_adj_atl(1,2),j)
+      endif
     enddo
 
     ! find index of northern and southern boundary of Antarctic ocean belt where flux_adj_ant should be applied
     do i=1,maxi
       cnt = 0
+      j_flux_adj_ant(i,1) = maxj+1  ! empty range if no ocean cell in column
+      j_flux_adj_ant(i,2) = 0
       do j=2,maxj
         if (cnt.lt.nj_flux_adj_ant .and. f_ocn(i,j).gt.0._wp) then  ! first ocean cells from south
           cnt = cnt+1
-          if (cnt.eq.1)               j_flux_adj_ant(i,1) = j
-          if (cnt.eq.nj_flux_adj_ant) j_flux_adj_ant(i,2) = j
+          if (cnt.eq.1) j_flux_adj_ant(i,1) = j
+          j_flux_adj_ant(i,2) = j
         endif
       enddo
     enddo
 
-    ! find index of northern and southern boundary of Pacific box where flux_adj_pac should be applied
-    do j=2,maxj
-     ! southern boundary
-     if ((lat(j-1).le.lat_min_flux_adj_pac) .and. (lat(j).ge.lat_min_flux_adj_pac)) then
-        j_flux_adj_pac(:,1) = j
-     endif
-     ! northern boundary
-     if ((lat(j-1).le.lat_max_flux_adj_pac) .and. (lat(j).ge.lat_max_flux_adj_pac)) then
-        j_flux_adj_pac(:,2) = j-1
-     endif
+    ! find index of northern and southern boundary of box where flux_adj_pac should be applied:
+    ! all rows with centre inside [lat_min_flux_adj_pac,lat_max_flux_adj_pac] (empty range if none)
+    j_flux_adj_pac(:,1) = maxj+1
+    j_flux_adj_pac(:,2) = 0
+    do j=1,maxj
+      if (lat(j).ge.lat_min_flux_adj_pac .and. lat(j).le.lat_max_flux_adj_pac) then
+        j_flux_adj_pac(:,1) = min(j_flux_adj_pac(1,1),j)
+        j_flux_adj_pac(:,2) = max(j_flux_adj_pac(1,2),j)
+      endif
     enddo
 
    return
