@@ -545,6 +545,13 @@ contains
     z_cld_bot = zs+hpbl
     z_cld_top = max(hcld,z_cld_bot+c_hcld_dz_min)
     z_cld_top = min(z_cld_top,htrop-1000._wp)
+    if (z_cld_top.lt.z_cld_bot) then
+      ! surface of this type too close to the tropopause for the standard layout (htrop >= zsa+3500 m
+      ! through hcld, but zs of a surface type can lie well above zsa): split the column zs..htrop in
+      ! the proportions hpbl : c_hcld_dz_min : 1000 m of the minimal layout, so the levels stay monotonic
+      z_cld_bot = zs + max(htrop-zs,0._wp)*hpbl/(hpbl+c_hcld_dz_min+1000._wp)
+      z_cld_top = z_cld_bot + max(htrop-zs,0._wp)*c_hcld_dz_min/(hpbl+c_hcld_dz_min+1000._wp)
+    endif
 
     ! Layers thickness
 
@@ -855,14 +862,13 @@ contains
 
     integer :: k, l
 
-    ! size of these arrays has to be larger than llwr!
-    real(wp), dimension(20) :: expc
-    real(wp), dimension(20) :: am_cld
+    real(wp), dimension(llwr) :: expc
+    real(wp), dimension(llwr) :: am_cld
     real(wp) :: c_lw
-    real(wp), dimension(20) :: am_o3
-    real(wp), dimension(20) :: am_wv
-    real(wp), dimension(20) :: am_co2
-    real(wp), dimension(20) :: cum_cld, cum_o3, cum_wv, cum_co2   ! absorber amounts from level k up to level l
+    real(wp), dimension(llwr) :: am_o3
+    real(wp), dimension(llwr) :: am_wv
+    real(wp), dimension(llwr) :: am_co2
+    real(wp), dimension(llwr) :: cum_cld, cum_o3, cum_wv, cum_co2   ! absorber amounts from level k up to level l
 
     real(wp) :: rhos, zsur
     real(wp) :: zlsk 
@@ -1136,11 +1142,12 @@ contains
 
     integer :: k, l, ib, ip, np
 
-    real(wp), dimension(20) :: expc
-    real(wp), dimension(20) :: am_cld, am_o3, am_wv, am_co2, am_cnt, am_wvw
+    real(wp), dimension(llwr) :: expc
+    real(wp), dimension(llwr) :: am_cld, am_o3, am_wv, am_co2, am_cnt, am_wvw
     real(wp) :: c_lw
-    real(wp), dimension(190) :: cum_cld, cum_o3, cum_wv, cum_co2, cum_cnt, cum_wvw
-    real(wp), dimension(190) :: d_win, d_co2, d_wvr, d_cld
+    ! absorber amounts and transmissions for all pairs of levels k<l
+    real(wp), dimension(llwr*(llwr-1)/2) :: cum_cld, cum_o3, cum_wv, cum_co2, cum_cnt, cum_wvw
+    real(wp), dimension(llwr*(llwr-1)/2) :: d_win, d_co2, d_wvr, d_cld
     real(wp), dimension(nband) :: pf
 
     real(wp) :: rhos, zsur

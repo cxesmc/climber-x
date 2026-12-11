@@ -46,7 +46,7 @@
 module diffuse_impl_mod
 
   use atm_params, only : wp
-  use atm_params, only : tstep, hatm, ra, cp, l_dust, diff_stab
+  use atm_params, only : tstep, hatm, cp, l_dust, diff_stab
   use atm_grid, only : im, jm, jmc
   use atm_grid, only : plx_dif, plx_dif0, ply_dif, sqr, dxt, dxu, dy, cheat
   use tridiag, only : tridiag_solve, cyclic_tridiag_solve
@@ -109,7 +109,7 @@ contains
     ! the advective convdse (deba/cheat), so the diffusion, the advection and
     ! the column energy budget all use one and the same heat capacity.
     ! column water content: 1
-    ! dust: ddam = dt * 1/(heff*ra) * conv_expl
+    ! dust: ddam = dt * 1/(heff*ra2a) * conv_expl (column load dam*heff*ra2a, as in dust)
     ! CO2: dcam = dt * 1/(hatm*ra2a) * conv
     !$omp parallel do private(i,j,heff)
     do j=1,jm
@@ -118,7 +118,7 @@ contains
         fac_wtr(i,j) = 1._wp
         if (l_dust) then
           heff = hdust(i,j)*hatm/(hdust(i,j)+hatm)   ! m
-          fac_dst(i,j) = 1._wp/(heff*ra)
+          fac_dst(i,j) = 1._wp/(heff*ra2a(i,j))
         endif
         fac_co2(i,j) = 1._wp/(hatm*ra2a(i,j))
         wcon_old(i,j) = wcon(i,j)

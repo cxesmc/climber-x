@@ -244,10 +244,18 @@ contains
         ! velocity in the PBL
         pzx = 0.5_wp*(pzsa(i,j)+pzsa(imi,j))
         pbl_t = pzx+pbl-1._wp
+        ! PBL fraction of the above-ground mass of the layer, min(pl(k),pzx)-pl(k+1) (= dplx/amas), so that the PBL
+        ! mass flux sums to uab*(pzx-pbl_t) = uab*(1-pbl) also where the surface cuts the layer and the
+        ! compensation below closes exactly
         do k=1,km
-          dp = (pl(k)-pbl_t)*rdpl(k)
-          dp = min(1._wp,dp)
-          dp = max(0._wp,dp)
+          dp_l = min(pl(k),pzx)-pl(k+1)
+          if (dp_l.gt.0._wp) then
+            dp = (min(pl(k),pzx)-max(pl(k+1),pbl_t))/dp_l
+            dp = min(1._wp,dp)
+            dp = max(0._wp,dp)
+          else
+            dp = 0._wp
+          endif
           ua(i,j,k) = uab(i,j) * dp
         enddo
 
@@ -274,10 +282,18 @@ contains
         ! velocity in the PBL
         pzy = 0.5_wp*(pzsa(i,j)+pzsa(i,jmi))
         pbl_u = pzy+pbl-1._wp
+        ! PBL fraction of the above-ground mass of the layer, min(pl(k),pzy)-pl(k+1) (= dply/amas), so that the PBL
+        ! mass flux sums to vab*(pzy-pbl_u) = vab*(1-pbl) also where the surface cuts the layer and the
+        ! compensation below closes exactly
         do k=1,km
-          dp = (pl(k)-pbl_u)*rdpl(k)
-          dp = min(1._wp,dp)
-          dp = max(0._wp,dp)
+          dp_l = min(pl(k),pzy)-pl(k+1)
+          if (dp_l.gt.0._wp) then
+            dp = (min(pl(k),pzy)-max(pl(k+1),pbl_u))/dp_l
+            dp = min(1._wp,dp)
+            dp = max(0._wp,dp)
+          else
+            dp = 0._wp
+          endif
           va(i,j,k) = vab(i,j) * dp
         enddo
 

@@ -117,7 +117,7 @@ contains
     real(wp), dimension(im,jm,nm) :: fswr_sur_x, fswr_sur_cs_x, fswr_sur_cld_x
     real(wp), dimension(im,jm,nm) :: q2_lag   ! q2 as it was when the surface models made evp
     real(wp), dimension(im,jm) :: convwtr_raw   ! moisture convergence before the 2dx filter
-    ! lowest tropospheric relative humidity the filtered convergence may leave in a column (well above the qam floor of 1e-6)
+    ! lowest tropospheric relative humidity the filtered convergence may leave in a column (well above the qam floor of 1e-7)
     real(wp), parameter :: wfrac_filt_min = 0.02_wp
 
     
@@ -130,7 +130,7 @@ contains
     !-------------------------------------------------
     if (time_soy_atm) then
       call atm_grid_update(atm%zs, atm%frst, atm%zsa, &      ! in
-        atm%zsa_smooth, atm%slope, atm%slope_x, atm%slope_y, atm%ra2, atm%ra2a, atm%pzsa0, atm%pzsa, atm%psa, atm%ps)   ! out
+        atm%slope, atm%slope_x, atm%slope_y, atm%ra2, atm%ra2a, atm%pzsa, atm%psa, atm%ps)   ! out
     endif
 
     !-------------------------------------------------
@@ -219,7 +219,7 @@ contains
       if (i_swr_gas.eq.1) then
         atm%rb_str = atm%lwr_top - atm%lwr_tro + frac_vu*a_gas_vu*atm%swr_dw_top
       else
-        atm%rb_str = atm%lwr_top - atm%lwr_tro + frac_vu*0.02*atm%swr_dw_top    ! 0.02=1-ITF_O3
+        atm%rb_str = atm%lwr_top - atm%lwr_tro + frac_vu*0.02_wp*atm%swr_dw_top    ! 0.02=1-ITF_O3
       endif
     endif
 
@@ -382,7 +382,7 @@ contains
 
       ! vertical profiles of temperature, humidity and dust
       !$ time1 = omp_get_wtime()
-      call vesta(atm%zsa, atm%zsa_smooth, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, atm%ram, atm%hrm, atm%dam, atm%hdust, &  ! in
+      call vesta(atm%zsa, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, atm%ram, atm%hrm, atm%dam, atm%hdust, &  ! in
         atm%A_trop, atm%W_strat, atm%dtcol, atm%t3, atm%q3, atm%tp, atm%d3, atm%ttrop, atm%rzs)    ! out
       !$ time2 = omp_get_wtime()
       !$ if(l_write_timer .and. niter.eq.1) print *,'vesta',(time2-time1)*nstep_fast
@@ -835,7 +835,7 @@ contains
          atm%uter = 0._wp  
          atm%vter = 0._wp
 
-         call vesta(atm%zsa, atm%zsa, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, atm%ram, atm%hrm, atm%dam, atm%hdust, &  ! in
+         call vesta(atm%zsa, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, atm%ram, atm%hrm, atm%dam, atm%hdust, &  ! in
            atm%A_trop, atm%W_strat, atm%dtcol, atm%t3, atm%q3, atm%tp, atm%d3, atm%ttrop, atm%rzs)    ! out
          ! initialize column water from vesta's reconstruction: wcon = ram·A_trop + W_strat
          atm%wcon = atm%ram*atm%A_trop + atm%W_strat
@@ -904,11 +904,9 @@ contains
 
      allocate(atm%zs(im,jm,nm))
      allocate(atm%zsa(im,jm))
-     allocate(atm%zsa_smooth(im,jm))
      allocate(atm%slope(im,jm))
      allocate(atm%slope_x(im,jm))
      allocate(atm%slope_y(im,jm))
-     allocate(atm%pzsa0(im,jm))
      allocate(atm%pzsa(im,jm))
      allocate(atm%frlnd(im,jm))
      allocate(atm%frocn(im,jm))
@@ -1196,13 +1194,13 @@ contains
      deallocate(atm%idivide_pac_atl)
      deallocate(atm%idivide_atl_indpac)
 
+     deallocate(atm%pl)
+     deallocate(atm%zl)
      deallocate(atm%zs)
      deallocate(atm%zsa)
-     deallocate(atm%zsa_smooth)
      deallocate(atm%slope)
      deallocate(atm%slope_x)
      deallocate(atm%slope_y)
-     deallocate(atm%pzsa0)
      deallocate(atm%pzsa)
      deallocate(atm%frlnd)
      deallocate(atm%frocn)

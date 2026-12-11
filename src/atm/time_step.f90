@@ -29,7 +29,7 @@ module time_step_mod
   use precision, only : dp
   use constants, only : T0, Rd, fqsat, q_sat_w, q_sat_i
   use timer, only : sec_day, year, doy
-  use atm_params, only : tstep, hatm, ra, cle, cls, l_dust, rh_max_ocn, rh_max_lnd, gams_min
+  use atm_params, only : tstep, hatm, cle, cls, l_dust, rh_max_ocn, rh_max_lnd, gams_min
   use atm_params, only : z_q2, z_q2_ocn, p0, hgams
   use control, only : check_water, check_energy
   use atm_grid, only : im, jm, nm, i_ocn, i_sic, i_ice, i_lnd, sqr, cheat
@@ -131,7 +131,7 @@ contains
     real(wp) :: frocn
     real(wp) :: rh_max
 
-    real(wp), parameter :: q2_min = 1.e-6_wp        ! kg/kg, same floor the qam cap uses
+    real(wp), parameter :: q2_min = 1.e-6_wp        ! kg/kg, floor on q2 (10x the qam floor of 1e-7 in the column-water update)
     real(wp), parameter :: wind_q2_min = 0.5_wp     ! m/s
     real(wp), parameter :: cq2_min = 5.e-4_wp       ! floor on the ventilation coefficient Cde.
     real(wp), parameter :: A_trop_min = 1.e-3_wp   ! safeguard against division by ~0 in extreme cold profile
@@ -148,7 +148,7 @@ contains
 
     !$omp parallel do collapse(2) private(i,j,n,k,rr,convwtr_bdg,prc_tmp,prcw_tmp,prcs_tmp,prc_over_tmp) &
     !$omp private(rh_max,frocn,heff,qold,A_loc,wcon_budget,wcon_in,water_res,dwdt,q2sat,qsat,frsnw,deba,dtdt,dddt,dcdt,tam_zs,rh,tam_old_loc,z_ab,t_ab,r_ab,q_ab,rho_ab,cq2l,gq2,ddtcol) &
-    !$omp reduction(+:e_dh,e_conv,e_rad,e_sha,e_lat)
+    !$omp reduction(+:e_dh,e_conv,e_rad,e_sha,e_lat) reduction(.or.:error)
     do j=1,jm
       do i=1,im
 
@@ -217,8 +217,11 @@ contains
         prc_tmp = prc_tmp + prc_over_tmp
         prc_over(i,j) = prc_over(i,j) + prc_over_tmp   ! accumulated, see prc_conv above
 
+        ! prc_tmp<0 only if the qam floor above had to add more water than the precipitation of the step:
+        ! the column would fall below the floor even with zero precipitation. That water is created by the
+        ! floor (it cannot be taken back without undoing the floor); it is not booked as negative precipitation
         if (prc_tmp.lt.0._wp) then
-          print *,'WARNING: prc<0 ',prc_tmp,' in (i,j) ',i,j
+          print *,'WARNING: prc<0, water created by the qam floor (kg/m2/s) ',-prc_tmp,' in (i,j) ',i,j
           if (prc_tmp.lt.-1.) error = .true.
           prc_tmp = 0._wp
         endif
@@ -265,7 +268,8 @@ contains
           ! tendency of dust content
           dddt = convdst(i,j) + dust_emis(i,j) - dust_dep(i,j) ! kg/m2/s
           ! new column dust content
-          dam(i,j) = dam(i,j) + dddt/(heff*ra)*tstep     ! kg/m2/s / m * m3/kg * s = kg/m2
+          ! column dust load = dam*heff*ra2a (as in dust), with the surface air density ra2a
+          dam(i,j) = dam(i,j) + dddt/(heff*ra2a(i,j))*tstep     ! kg/m2/s / m * m3/kg * s = kg/kg
 
           if (dam(i,j).lt.0._wp) then
             if (dam(i,j).lt.-1.e-7_wp) print *,'WARNING: dust<0 ',dam(i,j),' in (i,j) ',i,j

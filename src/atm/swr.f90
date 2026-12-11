@@ -531,12 +531,12 @@ contains
 
     alb_atm_ir_c = &
       (alb_cld_ir+((1._wp-alb_cld_ir)**2*alb_sa_ir_c)/ &
-      (1._wp-alb_cld_ir*alb_sa_ir_s))* &
+      (1._wp-alb_cld_ir*alb_sa_ir_c))* &
       itf_w_ir_c*itf_c_ir*itf_a_ir_c*itf_o_ir_c
 
     alb_atm_vu_c = &
       (alb_cld_vu+((1._wp-alb_cld_vu)**2*alb_sa_vu_c)/ &
-      (1._wp-alb_cld_vu*alb_sa_vu_s))* &
+      (1._wp-alb_cld_vu*alb_sa_vu_c))* &
       itf_w_vu_c*itf_c_vu*itf_a_vu_c*itf_o_vu_c
 
     ! SW flux at the top of atmosphere cloudy sky 
@@ -712,7 +712,7 @@ contains
       ditf_w_ir_c_d1_dz = a1_w*(-b1_w)*exp(-b1_w*m_w_c_d1)*dm_w_c_d1_dz +a2_w*(-b2_w)*exp(-b2_w*m_w_c_d1)*dm_w_c_d1_dz
       ditf_w_ir_c_d2_dz = a1_w*(-b1_w)*exp(-b1_w*m_w_c_d2)*dm_w_c_d2_dz +a2_w*(-b2_w)*exp(-b2_w*m_w_c_d2)*dm_w_c_d2_dz
       dswd_dz_ir_cld = solar_top * ((1._wp-alb_cld_ir)*itf_c_ir_d1*itf_a_ir_d1*itf_o_ir_d1 * ditf_w_ir_c_d1_dz + &
-        (1._wp-alb_cld_ir)*alb_sa_ir_s*alb_cld_ir/(1._wp-alb_cld_ir*alb_sa_ir_s)*itf_c_ir_d2*itf_a_ir_d2*itf_o_ir_d2 * ditf_w_ir_c_d2_dz)
+        (1._wp-alb_cld_ir)*alb_sa_ir_c*alb_cld_ir/(1._wp-alb_cld_ir*alb_sa_ir_c)*itf_c_ir_d2*itf_a_ir_d2*itf_o_ir_d2 * ditf_w_ir_c_d2_dz)
       dswd_dz_ir_cld = dswd_dz_ir_cld*100._wp  ! convert from W/m2/cm to W/m2/m
 
     endif

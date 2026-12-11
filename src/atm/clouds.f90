@@ -161,6 +161,7 @@ contains
 
         ! clouds related to large scale atmospheric relative humidity
         cld_rh(i,j) = (c_cld_1+c_cld_2*fweff(i,j))*ram(i,j)**c_cld_4 
+        cld_rh(i,j) = min(1._wp,max(0._wp,cld_rh(i,j)))
 
         !--------------------------------------------
         ! cloud height
@@ -243,7 +244,7 @@ contains
         ! decreases with height, but it stays between hcld_low and hcld_rh for any lapse rate.
         ! The inversion collapsed the top to the surface under surface inversions (gams<0, ice
         ! sheets and sea ice in winter), where T(zs) is colder than both cloud tops.
-        f_rh  = min(1._wp,max(0._wp,cld_rh(i,j)))
+        f_rh  = cld_rh(i,j)
         a_rh  = f_rh
         a_low = min(1._wp,max(0._wp,cld_low(i,j)))*(1._wp-f_rh)
         if ((a_rh+a_low).gt.1.e-10_wp) then
