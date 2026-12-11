@@ -34,7 +34,7 @@
  nlayers = 23                 ! number of ocean layers
  levels =  0. 10. 25. 50. 100. 150. 200. 250. 300. 400. 500. 600. 800. 1000. 1250. 1500. 1750. 2000. 2500. 3000. 3500. 4000. 4500. 5000.
  i_smooth = 1                 ! bathymetry smoothing: 0 = none, 1 = 1-2-1 binomial filter over ocean cells only (land neighbours excluded)
- smooth_fac = 0.4             ! smoothing amount, continuous: floor(smooth_fac) full passes + a fractional pass, variance ~0.5*smooth_fac cells^2
+ smooth_fac = 0.6             ! smoothing amount, continuous: floor(smooth_fac) full passes + a fractional pass, variance ~0.5*smooth_fac cells^2
  i_isl = 1                    ! method to determine islands for barotropic flow:
                               ! 0 = automatic
                               ! 1 = specify specific islands (l_isl_ant, l_isl_aus, l_isl_grl, l_isl_ame), valid for present-day geography
@@ -74,7 +74,7 @@
  ! friction settings
  !-------------------------------------------------------------------------------------------
  ! barotropic drag on each face = adrag + partial-cell term + bottom friction term (independent, added); baroclinic drag = adrag, see adrag_bcl
- adrag = 8.                   ! days, inverse background drag of the barotropic and baroclinic velocities
+ adrag = 10.                  ! days, inverse background drag of the barotropic and baroclinic velocities
  drag_frac = 4.               ! days, 0 = off. Partial-cell drag on a face, added: (1/drag_frac)*max(0,1-f_face/f_frac_crit), with
                               ! f_face the smaller ocean fraction of the two cells the face connects; the flow through a face that
                               ! is mostly land is squeezed into a narrow passage. 1/drag_frac is the extra drag of a closing face

@@ -54,7 +54,8 @@ contains
     real(wp), dimension(maxj) :: u_max_CFL
     real(wp) :: v_min_CFL
     real(wp) :: v_max_CFL
-    real(wp), dimension(maxk) :: w_max_CFL
+    real(wp), dimension(maxk) :: w_max_CFL, w_min_CFL
+    real(wp) :: w_lim
     real(wp), parameter :: vlim = 1._wp ! m/s
     real(wp) :: cfl_number_u, cfl_number_v, cfl_number_w
     
@@ -74,15 +75,17 @@ contains
     ! vertical: donor cell is k for upward (w>0) and k+1 for downward (w<0) flow
     do k=1,maxk-1
        w_max_CFL(k) =  dz(k)/dt
+       w_min_CFL(k) = -dz(k+1)/dt
     enddo
     w_max_CFL(maxk) =  dz(maxk)/dt   ! not used (mask_w=0 at k=maxk)
+    w_min_CFL(maxk) = -dz(maxk)/dt   ! not used
 
     
     ! check CFL stability
     ! column-independent read-only scan; error is only ever set .true., handled as an .or.
     ! reduction so the incoming value is preserved and there is no race on the shared flag
     ! maximum CFL number is computed using max reduction
-    !$omp parallel do collapse(2) private(i,j,k,cfl_number_u,cfl_number_v,cfl_number_w) &
+    !$omp parallel do collapse(2) private(i,j,k,cfl_number_u,cfl_number_v,cfl_number_w,w_lim) &
     !$omp reduction(.or.:error) reduction(max:cfl_number_max)
     do k=1,maxk
       do j=1,maxj
@@ -166,17 +169,19 @@ contains
                print *,'w',u(3,i,j,k)
                error = .true.
             else
+               ! CFL limit of the donor cell (k for w>0, k+1 for w<0)
+               w_lim = merge(w_max_CFL(k), -w_min_CFL(k), u(3,i,j,k).ge.0._wp)
                if (l_adaptive_substep) then
-                  cfl_number_w = abs(u(3,i,j,k)/w_max_CFL(k))
+                  cfl_number_w = abs(u(3,i,j,k))/w_lim
                   cfl_number_max = max(cfl_number_max, cfl_number_w)
                endif
-               if (abs(u(3,i,j,k)).gt.w_max_CFL(k)) then
+               if (abs(u(3,i,j,k)).gt.w_lim) then
                   print *
                   print *,'WARNING: violation of CFL criterium!'
                   print *,'(i,j,k)',i,j,k
                   print *,'doy',doy
                   print *,'w',u(3,i,j,k)
-                  print *,'CFL: ',abs(u(3,i,j,k))*dt/dz(k)
+                  print *,'CFL: ',abs(u(3,i,j,k))/w_lim
                   print *,'Try reducing the ocean time step dt_day_ocn in control.nml'
                   !if ((year>1 .and. doy>1) .or. (abs(u(3,i,j,k))*dt/dz(k).gt.10._wp)) error = .true.
                endif

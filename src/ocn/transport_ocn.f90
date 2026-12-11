@@ -874,7 +874,7 @@ contains
           endif
           do k=1,maxk
             if (k1(i,j).le.k) then
-              diff_dia(i,j,K) = diff_dia_min + K_b*(1._wp+(zw(K)-zw(k1(i,j)))/h0)**(-2)
+              diff_dia(i,j,K) = diff_dia_min + K_b*(1._wp+(zw(K)-zw(k1(i,j)-1))/h0)**(-2)  ! height above seafloor (zw(k1-1))
             else
               diff_dia(i,j,K) = diff_dia_min + K_b
             endif

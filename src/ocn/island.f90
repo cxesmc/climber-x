@@ -32,7 +32,7 @@ module island_mod
   use ocn_grid, only : maxi, maxj, maxk, c, dphi, rdphi, rds, rcv, dsv, dz, rh, R_earth, ku
   use ocn_grid, only : npi, lpisl, ipisl, jpisl
   use ocn_params, only : drag, rho0, qcor, drag_par
-  !$use om_lib
+  !$use omp_lib
 
   implicit none
 

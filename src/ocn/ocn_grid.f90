@@ -572,6 +572,7 @@ contains
     integer :: ii, jr, jrow, lab1                  ! for polar-row edge closure and checks
     logical :: bad_idx                             ! path indices out of range
     logical :: is_mainland
+    logical :: mainland_found                       ! has the mainland (island 1) been identified (i_isl=1,2)?
     logical :: is_island
     real(wp) :: isl_area
     real(wp) :: zfac
@@ -859,6 +860,7 @@ contains
     else
       n_isles = 1
     endif
+    mainland_found = .false.
     do i=1,maxi
       do j=1,maxj
         if (map_isles(i,j).eq.-1) then   ! unclaimed land,found new island
@@ -912,6 +914,7 @@ contains
               if (is_mainland) then
                 ! Mainland, island 1
                 map_edge(:,:,1) = edge
+                mainland_found = .true.
                 where (islands.eq.1)
                   map_isles = 1
                 endwhere
@@ -950,6 +953,7 @@ contains
               if (is_mainland) then
                 ! Mainland, island 1
                 map_edge(:,:,1) = edge
+                mainland_found = .true.
                 where (islands.eq.1)
                   map_isles = 1
                 endwhere
@@ -1003,6 +1007,18 @@ contains
         endif
       enddo
     enddo
+
+    if ((i_isl.eq.1 .or. i_isl.eq.2) .and. .not.mainland_found) then
+      print *
+      print *,'ERROR in ocn_grid_update: mainland (island 1) not found for i_isl =',i_isl
+      if (i_isl.eq.1) then
+        print *,'the Eurasia reference cell is not part of a landmass with more than 10 cells (e.g. paleo geography);'
+      else
+        print *,'the first island location (lon_isl(1),lat_isl(1)) is not on land;'
+      endif
+      print *,'use i_isl=0 (automatic) or i_isl=2 with suitable lon_isl/lat_isl'
+      stop 'ERROR in ocn_grid_update: mainland (island 1) not found'
+    endif
 
     ! for automatic island determination, order the landmass labels by decreasing area so
     ! that label 1 (the mainland) is the largest landmass and the remaining islands are
@@ -1881,7 +1897,7 @@ contains
       if (sum(nbors) > 1) then
         nbors(2) = 0
       endif
-      if (sum(nbors) > 1) stop
+      if (sum(nbors) > 1) stop 'ERROR in create_path: ambiguous island edge (more than one neighbour left)'
       ! Act on neighbourhood information
       ! Need to note the interface rather than the cell!
       if (nbors(1) == 1) then

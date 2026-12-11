@@ -46,7 +46,7 @@ contains
       ! Get 2 numbers from uniform distribution between 0 and 1
       call random_number(xx)
       ! Convert to normal distribution using the Box-Mueller algorithm
-      norm = sqrt(-2._wp*log(xx(1))) * cos(2._wp*pi*xx(2))
+      norm = sqrt(-2._wp*log(1._wp-xx(1))) * cos(2._wp*pi*xx(2))
       ! keep within 3 sigma
       norm = min(3._wp,norm)
       norm = max(-3._wp,norm)
@@ -59,7 +59,7 @@ contains
       ! Get 2 numbers from uniform distribution between 0 and 1
       call random_number(xx)
       ! Convert to normal distribution using the Box-Mueller algorithm
-      norm = sqrt(-2._wp*log(xx(1))) * cos(2._wp*pi*xx(2))
+      norm = sqrt(-2._wp*log(1._wp-xx(1))) * cos(2._wp*pi*xx(2))
       ! keep within 3 sigma
       norm = min(3._wp,norm)
       norm = max(-3._wp,norm)
@@ -128,7 +128,7 @@ contains
       ! Get 2 numbers from uniform distribution between 0 and 1
       call random_number(xx)
       ! Convert to normal distribution using the Box-Mueller algorithm
-      norm = sqrt(-2._wp*log(xx(1))) * cos(2._wp*pi*xx(2))
+      norm = sqrt(-2._wp*log(1._wp-xx(1))) * cos(2._wp*pi*xx(2))
       ! keep within 3 sigma
       norm = min(3._wp,norm)
       norm = max(-3._wp,norm)
@@ -141,7 +141,7 @@ contains
       ! Get 2 numbers from uniform distribution between 0 and 1
       call random_number(xx)
       ! Convert to normal distribution using the Box-Mueller algorithm
-      norm = sqrt(-2._wp*log(xx(1))) * cos(2._wp*pi*xx(2))
+      norm = sqrt(-2._wp*log(1._wp-xx(1))) * cos(2._wp*pi*xx(2))
       ! keep within 3 sigma
       norm = min(3._wp,norm)
       norm = max(-3._wp,norm)
@@ -199,28 +199,23 @@ contains
     allocate(mask_noise(maxi,maxj))
     allocate(j_noise(maxi,2))
 
-    ! find index of western and eastern boundary of box where noise should be applied
-    do i=2,maxi
-     ! western boundary
-     if ((lon(i-1).le.lon_min_noise) .and. (lon(i).ge.lon_min_noise)) then
-        i_noise_1 = i
-     endif
-     ! eastern boundary
-     if ((lon(i-1).le.lon_max_noise) .and. (lon(i).ge.lon_max_noise)) then
-        i_noise_2 = i-1
-     endif
+    ! find indices of the box where noise should be applied: all cells with centre inside
+    ! [lon_min_noise,lon_max_noise] x [lat_min_noise,lat_max_noise] (empty range if none)
+    i_noise_1 = maxi+1
+    i_noise_2 = 0
+    do i=1,maxi
+      if (lon(i).ge.lon_min_noise .and. lon(i).le.lon_max_noise) then
+        i_noise_1 = min(i_noise_1,i)
+        i_noise_2 = max(i_noise_2,i)
+      endif
     enddo
-
-    ! find index of northern and southern boundary of box where noise should be applied
-    do j=2,maxj
-     ! southern boundary
-     if ((lat(j-1).le.lat_min_noise) .and. (lat(j).ge.lat_min_noise)) then
-        j_noise(:,1) = j
-     endif
-     ! northern boundary
-     if ((lat(j-1).le.lat_max_noise) .and. (lat(j).ge.lat_max_noise)) then
-        j_noise(:,2) = j-1
-     endif
+    j_noise(:,1) = maxj+1
+    j_noise(:,2) = 0
+    do j=1,maxj
+      if (lat(j).ge.lat_min_noise .and. lat(j).le.lat_max_noise) then
+        j_noise(:,1) = min(j_noise(1,1),j)
+        j_noise(:,2) = max(j_noise(1,2),j)
+      endif
     enddo
 
     ! derive noise mask

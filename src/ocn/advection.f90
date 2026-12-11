@@ -144,7 +144,8 @@ contains
     real(wp) :: fzl_int, fzl_surf, fzl_bot     ! Z-flux candidates for the 4-way branchless select
     logical :: is_int, is_surf, is_bot
     real(wp), parameter :: f_min = 1.e-30_wp   ! floor for f_ocn in branchless denominators (land f_ocn=0)
-    real(wp) :: pp, pm, qp, qm, qdp
+    real(wp) :: pp, pm, qp, qm, qdp, thr
+    real(wp), parameter :: eps_fct = 1.e-12_wp  ! FCT limiter: relative threshold on antidiffusive flux sums
     real(wp) :: xmax, xmin
     real(wp) :: tracer_tmp1
     ! adaptive implicit vertical advection (cfl_adv_max > 0)
@@ -353,7 +354,7 @@ contains
     !$omp end parallel do
 
     ! flux ratios rp/rn
-    !$omp parallel do collapse(2) private(i,j,k,im1,ip1,jm1,jp1,km1,kp1,xmax,xmin,pp,pm,qp,qm,qdp)
+    !$omp parallel do collapse(2) private(i,j,k,im1,ip1,jm1,jp1,km1,kp1,xmax,xmin,pp,pm,qp,qm,qdp,vol,thr)
     do k=1,maxk
       do j=1,maxj
         do i=1,maxi
@@ -367,12 +368,18 @@ contains
           xmin = min(xb(im1,j,k),xb(ip1,j,k),xb(i,jm1,k),xb(i,jp1,k),xb(i,j,km1),xb(i,j,kp1),xb(i,j,k))
           pp = max(0._wp,afx(im1,j,k))-min(0._wp,afx(i,j,k))+max(0._wp,afy(i,jm1,k))-min(0._wp,afy(i,j,k))+max(0._wp,afz(i,j,km1))-min(0._wp,afz(i,j,k))
           pm = max(0._wp,afx(i,j,k))-min(0._wp,afx(im1,j,k))+max(0._wp,afy(i,j,k))-min(0._wp,afy(i,jm1,k))+max(0._wp,afz(i,j,k))-min(0._wp,afz(i,j,km1))
-          qp = (xmax-tracer_tmp(i,j,k))*(dx(j)*dy*dz(k)*f_ocn(i,j))
-          qm = (tracer_tmp(i,j,k)-xmin)*(dx(j)*dy*dz(k)*f_ocn(i,j))
-          qdp = qp / max(pp, 1.e-3_wp)
-          rp(i,j,k) = merge(min(1._wp, qdp), 0._wp, pp >= 1.e-3_wp)
-          qdp = qm / max(pm, 1.e-3_wp)
-          rn(i,j,k) = merge(min(1._wp, qdp), 0._wp, pm >= 1.e-3_wp)
+          vol = dx(j)*dy*dz(k)*f_ocn(i,j)
+          qp = (xmax-tracer_tmp(i,j,k))*vol
+          qm = (tracer_tmp(i,j,k)-xmin)*vol
+          ! R+ = min(1,Q+/P+), R- = min(1,Q-/P-) (Zalesak 1979); antidiffusive in/outflow smaller than a
+          ! fraction eps_fct of the cell tracer content is treated as zero (threshold relative to the
+          ! tracer itself, so independent of tracer units). min(1,Q/P) = Q/max(P,Q) for Q>=0 avoids
+          ! overflow for tiny P.
+          thr = eps_fct*vol*abs(tracer_tmp(i,j,k)) + tiny(1._wp)
+          qdp = max(0._wp,qp) / max(pp, qp, thr)
+          rp(i,j,k) = merge(qdp, 0._wp, pp > thr)
+          qdp = max(0._wp,qm) / max(pm, qm, thr)
+          rn(i,j,k) = merge(qdp, 0._wp, pm > thr)
         enddo
       enddo
     enddo
