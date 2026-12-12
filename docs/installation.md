@@ -120,8 +120,7 @@ in the main directory.
 ### Climate model
 
 The climate-only version `climber-clim` corresponds to the version described by
-Willeit et al. (2022). It requires neither the private `bgc`/`vilma1` code nor the
-LIS library.
+Willeit et al. (2022). It does not require the private `bgc`/`vilma1` code.
 
 ```bash
 make clean

@@ -12,7 +12,6 @@ and the use of the `runme` script for job preparation and submission.
 Needed only if running with coupled ice sheets:
 
 - Yelmo: [Yelmo ice sheet model](https://github.com/palma-ice/yelmo). The library will have to be compiled from the original source code.
-- LIS: [Library of Iterative Solvers for Linear Systems](http://www.ssisc.org/lis/). The library will have to be compiled from the original source code.
 
 Installation tips for each dependency can be found below.
 

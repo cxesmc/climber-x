@@ -34,9 +34,6 @@
 !<------------------------------------------------------------------------------
 module calc_thk_m
 
-! Include header for lis solver fortran interface
-#include "lisf.h"
-
   use timer, only : sec_year
 
   use sico_types_m
@@ -45,6 +42,7 @@ module calc_thk_m
   use sico_timer
   use sico_params, only : sico_par_class, eps_dp, eps_H, RHO_SW, pi_180
   use sico_maths_m, only : sor_sprs
+  use fesm_linsolve, only : linsolve_opts, linsolve_info, linsolve_opts_parse, linsolve_csr
   use topograd_m
 
   implicit none
@@ -417,18 +415,14 @@ type(sico_par_class), intent(in) :: par
 integer                       :: i, j
 integer                       :: k, nnz
 
-LIS_INTEGER                            :: ierr
-LIS_INTEGER                            :: iter
-LIS_INTEGER                            :: nc, nr
-LIS_INTEGER                            :: nmax   
-LIS_INTEGER                            :: n_sprs 
-LIS_INTEGER, allocatable, dimension(:) :: lgs_a_ptr, lgs_a_index
-LIS_INTEGER, allocatable, dimension(:) :: lgs_a_diag_index
-LIS_MATRIX                             :: lgs_a
-LIS_VECTOR                             :: lgs_b, lgs_x
-LIS_SCALAR,  allocatable, dimension(:) :: lgs_a_value, lgs_b_value, lgs_x_value
-LIS_SOLVER                             :: solver
-character(len=256)                     :: ch_solver_set_option
+integer                                :: nc, nr
+integer                                :: nmax
+integer                                :: n_sprs
+integer,  allocatable, dimension(:)    :: lgs_a_ptr, lgs_a_index
+integer,  allocatable, dimension(:)    :: lgs_a_diag_index
+real(dp), allocatable, dimension(:)    :: lgs_a_value, lgs_b_value, lgs_x_value
+type(linsolve_opts)                    :: opts
+type(linsolve_info)                    :: info
 
 nmax = (grd%IMAX+1)*(grd%JMAX+1)
 n_sprs = 10*(grd%IMAX+1)*(grd%JMAX+1)
@@ -548,59 +542,15 @@ nnz = k   ! number of non-zero elements of the matrix
 
 !-------- Solution of the system of linear equations --------
 
-!  ------ Settings for Lis
+!  ------ BiCG with ILU(0) (fesm-utils fesm_linsolve: results independent
+!         of the OpenMP thread count)
 
-call lis_initialize(ierr)
-call CHKERR(ierr)
+call linsolve_opts_parse(opts, '-i bicg -p ilu '// &
+                               '-maxiter 1000 -tol 1.0e-12 -initx_zeros false')
+call linsolve_csr(info, lgs_x_value, lgs_a_ptr, lgs_a_index(1:nnz), &
+                  lgs_a_value(1:nnz), lgs_b_value, opts)
 
-call lis_matrix_create(LIS_COMM_WORLD, lgs_a, ierr)
-call lis_vector_create(LIS_COMM_WORLD, lgs_b, ierr)
-call lis_vector_create(LIS_COMM_WORLD, lgs_x, ierr)
-
-call lis_matrix_set_size(lgs_a, 0, nmax, ierr)
-call lis_vector_set_size(lgs_b, 0, nmax, ierr)
-call lis_vector_set_size(lgs_x, 0, nmax, ierr)
-
-do nr=1, nmax
-
-   do nc=lgs_a_ptr(nr), lgs_a_ptr(nr+1)-1
-      call lis_matrix_set_value(LIS_INS_VALUE, nr, lgs_a_index(nc), &
-                                               lgs_a_value(nc), lgs_a, ierr)
-   end do
-
-   call lis_vector_set_value(LIS_INS_VALUE, nr, lgs_b_value(nr), lgs_b, ierr)
-   call lis_vector_set_value(LIS_INS_VALUE, nr, lgs_x_value(nr), lgs_x, ierr)
-
-end do
-
-call lis_matrix_set_type(lgs_a, LIS_MATRIX_CSR, ierr)
-call lis_matrix_assemble(lgs_a, ierr)
-
-!  ------ Solution with Lis
-
-call lis_solver_create(solver, ierr)
-
-ch_solver_set_option = '-i bicg -p ilu '// &
-                       '-maxiter 1000 -tol 1.0e-12 -initx_zeros false'
-
-call lis_solver_set_option(trim(ch_solver_set_option), solver, ierr)
-call CHKERR(ierr)
-
-call lis_solve(lgs_a, lgs_b, lgs_x, solver, ierr)
-call CHKERR(ierr)
-
-call lis_solver_get_iter(solver, iter, ierr)
-write(6,'(10x,a,i0)') 'calc_thk_sia_impl: iter = ', iter
-
-lgs_x_value = 0.0_wp
-call lis_vector_gather(lgs_x, lgs_x_value, ierr)
-call lis_matrix_destroy(lgs_a, ierr)
-call lis_vector_destroy(lgs_b, ierr)
-call lis_vector_destroy(lgs_x, ierr)
-call lis_solver_destroy(solver, ierr)
-
-call lis_finalize(ierr)      
-call CHKERR(ierr)
+write(6,'(10x,a,i0)') 'calc_thk_sia_impl: iter = ', info%iter
 
 do nr=1, nmax
    i = grd%n2i(nr)
@@ -1025,18 +975,14 @@ type(sico_par_class), intent(in) :: par
 integer                       :: i, j
 integer                       :: k, nnz
 
-LIS_INTEGER                            :: ierr
-LIS_INTEGER                            :: iter
-LIS_INTEGER                            :: nc, nr
-LIS_INTEGER                            :: nmax  
-LIS_INTEGER                            :: n_sprs
-LIS_INTEGER, allocatable, dimension(:) :: lgs_a_ptr, lgs_a_index
-LIS_INTEGER, allocatable, dimension(:) :: lgs_a_diag_index
-LIS_MATRIX                             :: lgs_a
-LIS_VECTOR                             :: lgs_b, lgs_x
-LIS_SCALAR,  allocatable, dimension(:) :: lgs_a_value, lgs_b_value, lgs_x_value
-LIS_SOLVER                             :: solver
-character(len=256)                     :: ch_solver_set_option
+integer                                :: nc, nr
+integer                                :: nmax
+integer                                :: n_sprs
+integer,  allocatable, dimension(:)    :: lgs_a_ptr, lgs_a_index
+integer,  allocatable, dimension(:)    :: lgs_a_diag_index
+real(dp), allocatable, dimension(:)    :: lgs_a_value, lgs_b_value, lgs_x_value
+type(linsolve_opts)                    :: opts
+type(linsolve_info)                    :: info
 
 nmax = (grd%IMAX+1)*(grd%JMAX+1)
 n_sprs = 10*(grd%IMAX+1)*(grd%JMAX+1)
@@ -1192,59 +1138,15 @@ nnz = k   ! number of non-zero elements of the matrix
 
 !-------- Solution of the system of linear equations --------
 
-!  ------ Settings for Lis
+!  ------ BiCG with ILU(0) (fesm-utils fesm_linsolve: results independent
+!         of the OpenMP thread count)
 
-call lis_initialize(ierr)
-call CHKERR(ierr)
+call linsolve_opts_parse(opts, '-i bicg -p ilu '// &
+                               '-maxiter 1000 -tol 1.0e-12 -initx_zeros false')
+call linsolve_csr(info, lgs_x_value, lgs_a_ptr, lgs_a_index(1:nnz), &
+                  lgs_a_value(1:nnz), lgs_b_value, opts)
 
-call lis_matrix_create(LIS_COMM_WORLD, lgs_a, ierr)
-call lis_vector_create(LIS_COMM_WORLD, lgs_b, ierr)
-call lis_vector_create(LIS_COMM_WORLD, lgs_x, ierr)
-
-call lis_matrix_set_size(lgs_a, 0, nmax, ierr)
-call lis_vector_set_size(lgs_b, 0, nmax, ierr)
-call lis_vector_set_size(lgs_x, 0, nmax, ierr)
-
-do nr=1, nmax
-
-   do nc=lgs_a_ptr(nr), lgs_a_ptr(nr+1)-1
-      call lis_matrix_set_value(LIS_INS_VALUE, nr, lgs_a_index(nc), &
-                                               lgs_a_value(nc), lgs_a, ierr)
-   end do
-
-   call lis_vector_set_value(LIS_INS_VALUE, nr, lgs_b_value(nr), lgs_b, ierr)
-   call lis_vector_set_value(LIS_INS_VALUE, nr, lgs_x_value(nr), lgs_x, ierr)
-
-end do
-
-call lis_matrix_set_type(lgs_a, LIS_MATRIX_CSR, ierr)
-call lis_matrix_assemble(lgs_a, ierr)
-
-!  ------ Solution with Lis
-
-call lis_solver_create(solver, ierr)
-
-ch_solver_set_option = '-i bicg -p ilu '// &
-                       '-maxiter 1000 -tol 1.0e-12 -initx_zeros false'
-
-call lis_solver_set_option(trim(ch_solver_set_option), solver, ierr)
-call CHKERR(ierr)
-
-call lis_solve(lgs_a, lgs_b, lgs_x, solver, ierr)
-call CHKERR(ierr)
-
-call lis_solver_get_iter(solver, iter, ierr)
-write(6,'(10x,a,i0)') 'calc_thk_impl: iter = ', iter
-
-lgs_x_value = 0.0_wp
-call lis_vector_gather(lgs_x, lgs_x_value, ierr)
-call lis_matrix_destroy(lgs_a, ierr)
-call lis_vector_destroy(lgs_b, ierr)
-call lis_vector_destroy(lgs_x, ierr)
-call lis_solver_destroy(solver, ierr)
-
-call lis_finalize(ierr)      
-call CHKERR(ierr)
+write(6,'(10x,a,i0)') 'calc_thk_impl: iter = ', info%iter
 
 do nr=1, nmax
    i = grd%n2i(nr)

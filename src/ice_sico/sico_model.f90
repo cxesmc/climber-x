@@ -331,9 +331,6 @@ contains
   subroutine sico_init(ice, grid, l_restart, &
       z_bed, z_bed_fil, z_bed_rel, h_ice, q_geo, h_sed, id_mask)
 
-! Include header for lis solver fortran interface
-#include "lisf.h"
-
   implicit none
 
   type(sico_class) :: ice
