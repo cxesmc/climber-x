@@ -28,7 +28,7 @@ module atm_model
     use atm_params, only : wp
     use ncio
     use constants, only : T0, fqsat, pi, frac_vu
-    use timer, only: nday_year, doy, time_soy_atm, time_eoy_atm
+    use timer, only: nday_year, doy, mon, nmon_year, nstep_mon_atm, time_soy_atm, time_eoy_atm
     use timer, only : time_feedback_save, time_feedback_analysis
     use timer, only : time_feedback_save_tg, time_feedback_analysis_tg
     use timer, only : monthly2daily
@@ -38,30 +38,37 @@ module atm_model
 
     use atm_params, only : atm_params_init
     use atm_params, only : nstep_fast
+    use atm_params, only : i_aslp_sw_eke
+    use atm_params, only : n_slp_clim_harm
     use atm_params, only : p0, ra, nsmooth_cda
-    use atm_params, only : ars_ot, ars_im, l_dust, l_dust_rad
+    use atm_params, only : ars_ot, ars_im, h_ars, l_dust, l_dust_rad
+    use atm_params, only : i_swr_gas, a_gas_vu
     use atm_params, only : i_rbstr
+    use atm_params, only : l_diag_rf_so4
     use atm_params, only : l_write_timer
-    use atm_params, only : l_diff_impl, i_adv
-    use atm_params, only : c_filt_conv, nord_filt_conv
+    use atm_params, only : synsurmin
+    use atm_params, only : i_adv
+    use atm_params, only : c_filt_conv, nord_filt_conv, lat_filt_conv_polar, n_filt_polar
     use atm_params, only : tam_init
     use atm_params, only : ecs_scale, ecs_scale_dT
-    use atm_grid, only : atm_grid_init, atm_grid_update
-    use atm_grid, only : im, imc, jm, jmc, km, kmc, k700, nm, cost, pl, zl
+    use atm_grid, only : atm_grid_init, atm_grid_update, diff_depth_update
+    use atm_grid, only : im, imc, jm, jmc, km, kmc, k500, nm, cost, pl, zl, z3, z3l
     use atm_grid, only : i_ocn, i_sic, i_lnd, i_ice, i_lake
     use atm_grid, only : dxt, dy, fit, sqr, dplt
-    use atm_params, only : tstep
+    use atm_params, only : tstep, diff_stab
     use constants, only : pi
     use atm_def, only : atm_class
     use adv_fct_mod, only : fct_acc, fct_diag_reset
 
-    use lw_radiation_mod, only : lw_radiation
-    use sw_radiation_mod, only : sw_radiation
+    use lw_radiation_mod, only : lw_radiation, lwr_set_gstr
+    use sw_radiation_mod, only : sw_radiation, sw_cosz_eff
     use wvel_mod, only : wvel
     use clouds_mod, only : clouds
-    use vesta_mod, only : hscales, vesta, tropoheight
+    use vesta_mod, only : hscales, vesta, tropoheight, tropopause_pressure
     use crisa_mod, only : crisa
-    use slp_mod, only : azslp, zslp
+    use slp_mod, only : azslp, zslp, efe_diag, col_prev_unset
+    use atm_grid, only : cheat
+    use timer, only : dt_atm
     use u2d_mod, only : u2d, usur
     use u3d_mod, only : u3d
     use synop_mod, only : synop
@@ -71,7 +78,7 @@ module atm_model
     use time_step_mod, only : time_step, dtcol_prev_unset
     use feedbacks_mod, only : feedback_type, feedback_init, feedback_save, feedback_analysis, feedback_write, feedback_tg
     use rad_kernels_mod, only : rad_kernels_type, rad_kernels_init, rad_kernels, rad_kernels_write
-    use smooth_atm_mod, only : smooth2, shapiro2dx
+    use smooth_atm_mod, only : smooth2, shapiro2dx, limit_filt_wtr, polar_filter_taper
     !$  use omp_lib
 
     implicit none
@@ -104,10 +111,17 @@ contains
     !$ real(wp) :: time1,time2
 
     real(wp), dimension(im,jm) :: prc_save
+    real(wp), dimension(im,jm) :: eke_sw   ! EKE for the transient-eddy forcing of the stationary waves (i_aslp_sw_eke)
+    ! scratch output of the SW calls without anthropogenic SO4 (l_diag_rf_so4)
+    real(wp), dimension(im,jm) :: so4_0, alb_cld_x, swr_top_x, swr_top_cs_x, swr_top_cld_x, swr_sur_x
+    real(wp), dimension(im,jm,nm) :: fswr_sur_x, fswr_sur_cs_x, fswr_sur_cld_x
     real(wp), dimension(im,jm,nm) :: q2_lag   ! q2 as it was when the surface models made evp
+    real(wp), dimension(im,jm) :: convwtr_raw   ! moisture convergence before the 2dx filter
+    ! lowest tropospheric relative humidity the filtered convergence may leave in a column (well above the qam floor of 1e-7)
+    real(wp), parameter :: wfrac_filt_min = 0.02_wp
 
     
-    atm%eke = wtm0(doy)*eke_mon(:,:,m0(doy)) + wtm1(doy)*eke_mon(:,:,m1(doy)) 
+    atm%eke_era_clim = wtm0(doy)*eke_mon(:,:,m0(doy)) + wtm1(doy)*eke_mon(:,:,m1(doy)) 
 
     !$ if(l_write_timer) print *
 
@@ -116,7 +130,7 @@ contains
     !-------------------------------------------------
     if (time_soy_atm) then
       call atm_grid_update(atm%zs, atm%frst, atm%zsa, &      ! in
-        atm%zsa_smooth, atm%slope, atm%slope_x, atm%slope_y, atm%ra2, atm%ra2a, atm%pzsa0, atm%pzsa, atm%psa, atm%ps)   ! out
+        atm%slope, atm%slope_x, atm%slope_y, atm%ra2, atm%ra2a, atm%pzsa, atm%psa, atm%ps)   ! out
     endif
 
     !-------------------------------------------------
@@ -136,6 +150,7 @@ contains
     !-------------------------------------------------
     !$ time1 = omp_get_wtime()
     ecs_scale_now = ecs_scale + ecs_scale_dT*atm%dt2m_glob_ann_cum
+    call lwr_set_gstr(atm%had_fi, atm%had_width)
     call lw_radiation(ecs_scale_now, atm%frst, atm%zsa, atm%zs, atm%htrop, atm%hcld, atm%ra2, &   ! in
       atm%gams, atm%gamb, atm%gamt, atm%tam, atm%ram, atm%hrm, atm%ttrop, atm%cld, atm%clot, &
       atm%co2, atm%ch4, atm%n2o, atm%cfc11, atm%cfc12, atm%co2e, atm%o3, &  ! in
@@ -148,7 +163,8 @@ contains
     if (flag_dust .and. l_dust .and. l_dust_rad) then
       atm%aerosol_ot(:,:) = atm%dust_ot(:,:)
     else
-      atm%aerosol_ot(:,:) = ars_ot 
+      ! background aerosol optical depth, decreasing with surface elevation with the aerosol scale height h_ars
+      atm%aerosol_ot(:,:) = ars_ot*exp(-atm%zsa(:,:)/h_ars)
     endif
     atm%aerosol_im(:,:) = ars_im
 
@@ -156,13 +172,37 @@ contains
     ! shortwave radiation
     !-------------------------------------------------
     !$ time1 = omp_get_wtime()
-    call sw_radiation(atm%frst, atm%swr_dw_top, atm%coszm, atm%cld, atm%q2, atm%ra2, &    ! in
+    ! effective cos z of the daily SW column for the current day (from the hourly cos z)
+    call sw_cosz_eff(atm%cosz(doy,:,:), atm%coszm(doy,:), atm%coszm_sw(doy,:))
+    call sw_radiation(atm%frst, atm%swr_dw_top, atm%coszm_sw, atm%cld, atm%wcon, atm%zsa, &    ! in
       atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot, atm%hcld, atm%hqeff, atm%aerosol_ot, atm%aerosol_im, atm%so4, &    ! in
       atm%alb_cld, atm%swr_top, atm%swr_top_cs, atm%swr_top_cld, atm%swr_sur, atm%fswr_sur, atm%fswr_sur_cs, atm%fswr_sur_cld, & ! out
       atm%dswd_dalb_vu_cs, atm%dswd_dalb_ir_cs, atm%dswd_dalb_vu_cld, atm%dswd_dalb_ir_cld, atm%dswd_dz_ir_cs, atm%dswd_dz_ir_cld, &  ! out
-      atm%swr_dw_sur_vis_cs, atm%swr_dw_sur_nir_cs, atm%swr_dw_sur_vis_cld, atm%swr_dw_sur_nir_cld)
+      atm%swr_dw_sur_vis_cs, atm%swr_dw_sur_nir_cs, atm%swr_dw_sur_vis_cld, atm%swr_dw_sur_nir_cld, &
+      zs=atm%zs)
     !$ time2 = omp_get_wtime()
     !$ if(l_write_timer) print *,'swr',time2-time1
+
+    if (l_diag_rf_so4) then
+      ! SO4 radiative forcing at TOA, diagnosed with the same state but without anthropogenic SO4:
+      ! direct = SW(so4, clot) - SW(0, clot); indirect = SW(0, clot) - SW(0, clot_nat).
+      ! There are no cloud adjustments to SO4 in the model (only Twomey), so this is close to the ERF.
+      !$ time1 = omp_get_wtime()
+      so4_0 = 0._wp
+      call sw_radiation(atm%frst, atm%swr_dw_top, atm%coszm_sw, atm%cld, atm%wcon, atm%zsa, &    ! in
+        atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot, atm%hcld, atm%hqeff, atm%aerosol_ot, atm%aerosol_im, so4_0, &    ! in
+        alb_cld_x, swr_top_x, swr_top_cs_x, swr_top_cld_x, swr_sur_x, fswr_sur_x, fswr_sur_cs_x, fswr_sur_cld_x, & ! out
+        zs=atm%zs)
+      atm%rf_so4_de = atm%swr_top - swr_top_x
+      atm%rf_so4_ie = swr_top_x
+      call sw_radiation(atm%frst, atm%swr_dw_top, atm%coszm_sw, atm%cld, atm%wcon, atm%zsa, &    ! in
+        atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot_nat, atm%hcld, atm%hqeff, atm%aerosol_ot, atm%aerosol_im, so4_0, &    ! in
+        alb_cld_x, swr_top_x, swr_top_cs_x, swr_top_cld_x, swr_sur_x, fswr_sur_x, fswr_sur_cs_x, fswr_sur_cld_x, & ! out
+        zs=atm%zs)
+      atm%rf_so4_ie = atm%rf_so4_ie - swr_top_x
+      !$ time2 = omp_get_wtime()
+      !$ if(l_write_timer) print *,'swr rf_so4',time2-time1
+    endif
 
     !-------------------------------------------------
     ! total radiation
@@ -174,8 +214,13 @@ contains
       ! longwave radiation balance only
       atm%rb_str = atm%lwr_top - atm%lwr_tro
     else if (i_rbstr.eq.2) then
-      ! include also solar radiation absorbtion by stratospheric O3
-      atm%rb_str = atm%lwr_top - atm%lwr_tro + frac_vu*0.02*atm%swr_dw_top    ! 0.02=1-ITF_O3
+      ! include also solar radiation absorbtion by stratospheric O3, with the same VU absorptance as in the SW
+      ! (vertical path): 0.02=1-ITF_O3 for the constant O3 transmission, a_gas_vu if i_swr_gas==1
+      if (i_swr_gas.eq.1) then
+        atm%rb_str = atm%lwr_top - atm%lwr_tro + frac_vu*a_gas_vu*atm%swr_dw_top
+      else
+        atm%rb_str = atm%lwr_top - atm%lwr_tro + frac_vu*0.02_wp*atm%swr_dw_top    ! 0.02=1-ITF_O3
+      endif
     endif
 
     !-------------------------------------------------
@@ -183,7 +228,10 @@ contains
     !-------------------------------------------------
     !$ time1 = omp_get_wtime()
     call tropoheight(atm%had_fi, atm%had_width, atm%rb_str, atm%hcld, &      ! in
-      atm%htrop, atm%ptrop)      ! out
+      atm%htrop)      ! inout
+    ! zonal mean relative tropopause pressure, hypsometric like the heights of the levels
+    call tropopause_pressure(atm%zsa, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, &   ! in
+      atm%ptrop)   ! out
     !$ time2 = omp_get_wtime()
     !$ if(l_write_timer) print *,'htrop',time2-time1
 
@@ -199,15 +247,15 @@ contains
     if (l_feedbacks .and. time_feedback_analysis) then 
       ! feedback analysis
       call feedback_analysis(fb, atm%frst, atm%zs, atm%zsa, atm%htrop, atm%hcld, atm%tskin, atm%t2, atm%ra2, & 
-        atm%gams, atm%gamb, atm%gamt, atm%tam, atm%ram, atm%hrm, atm%hqeff, atm%q2, atm%ttrop, atm%cld, &
+        atm%gams, atm%gamb, atm%gamt, atm%tam, atm%ram, atm%hrm, atm%hqeff, atm%wcon, atm%q2, atm%ttrop, atm%cld, &
         atm%co2, atm%ch4, atm%n2o, atm%cfc11, atm%cfc12, atm%o3, atm%flwr_up_sur, &  
-        atm%swr_dw_top, atm%coszm, atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot, atm%aerosol_ot, atm%aerosol_im, atm%so4, &
+        atm%swr_dw_top, atm%coszm_sw, atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot, atm%aerosol_ot, atm%aerosol_im, atm%so4, &
         atm%had_fi, atm%had_width)
       ! radiative kernels 
       call rad_kernels(rk, atm%frst, atm%zs, atm%zsa, atm%htrop, atm%hcld, atm%ra2, & 
-        atm%gams, atm%gamb, atm%gamt, atm%tam, atm%ram, atm%hrm, atm%hqeff, atm%q2, atm%ttrop, atm%cld, &
+        atm%gams, atm%gamb, atm%gamt, atm%tam, atm%ram, atm%hrm, atm%hqeff, atm%wcon, atm%q2, atm%ttrop, atm%cld, &
         atm%co2, atm%ch4, atm%n2o, atm%cfc11, atm%cfc12, atm%o3, atm%flwr_up_sur, &  
-        atm%swr_dw_top, atm%coszm, atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot, atm%aerosol_ot, atm%aerosol_im, atm%so4)
+        atm%swr_dw_top, atm%coszm_sw, atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%clot, atm%aerosol_ot, atm%aerosol_im, atm%so4)
       if (time_eoy_atm) then
         call feedback_write(fb)
         call rad_kernels_write(rk)
@@ -221,9 +269,15 @@ contains
     !-------------------------------------------------
     ! azonal sea level pressure
     !$ time1 = omp_get_wtime()
-    call azslp(atm%tsksl, atm%htrop, atm%zsa, atm%uz500, &  ! in
+    if (i_aslp_sw_eke.eq.2) then
+      eke_sw = atm%eke_era_clim
+    else
+      eke_sw = atm%eke
+    endif
+    call azslp(doy, atm%tlay, atm%htrop, atm%zsa, atm%uz500, atm%u3, atm%frlnd, atm%tsl, eke_sw, &  ! in
       atm%aslp, &   ! inout
-      atm%aslp_temp, atm%aslp_topo, atm%dz500, atm%atsl) ! out
+      atm%aslp_temp, atm%aslp_sw_topo, atm%aslp_sw_eddy, &
+      atm%aslp_temp_hcoef, atm%aslp_temp_hacc, atm%aslp_temp_hnday, atm%aslp_temp_hnyr, atm%aslp_temp_lc) ! out
     !$ time2 = omp_get_wtime()
     !$ if(l_write_timer) print *,'azslp',(time2-time1)
 
@@ -232,9 +286,9 @@ contains
     !$ time1 = omp_get_wtime()
     ! fdydse and t3 are from the previous step: adifa and vesta run further down, see
     ! slp_mod::zslp.
-    call zslp(atm%sin_cos_acbar, atm%tsl, atm%aslp, atm%zsa, & ! in
-      atm%fdydse, atm%t3, atm%q3, atm%htrop, atm%ttrop, & ! in
-      atm%slp, atm%had_fi, atm%had_width)  ! out
+    call zslp(atm%sin_cos_acbar, atm%tsl, atm%aslp, atm%pzsa, atm%rzs, & ! in
+      atm%fdydse, atm%t3, atm%q3, atm%htrop, atm%ttrop, atm%efe, & ! in
+      atm%ficz, atm%mtz, atm%slp, atm%had_fi, atm%had_width)  ! out
     !$ time2 = omp_get_wtime()
     !$ if(l_write_timer) print *,'zslp',(time2-time1)
 
@@ -268,7 +322,7 @@ contains
       !-------------------------------------------------
       !$ time1 = omp_get_wtime()
       call u3d(niter, atm%pzsa, atm%ptrop, atm%ugb, atm%vgb, atm%uab, atm%vab, atm%t3, & ! in
-        atm%ua, atm%va, atm%uter, atm%vter, atm%uterf, atm%vterf, atm%u3, atm%v3, atm%w3, atm%w3_nt, atm%uz500, &  ! out   
+        atm%ua, atm%va, atm%uter, atm%vter, atm%u3, atm%v3, atm%w3, atm%w3_nt, atm%uz500, &  ! out   
         atm%fax, atm%faxo, atm%fay, atm%fayo, atm%fac, atm%fac_topo, atm%psi, atm%psi_topo, &  ! out
         atm%fax_psi, atm%fay_psi, atm%fax_psi_topo, atm%fay_psi_topo)  ! out
       !$ time2 = omp_get_wtime()
@@ -280,7 +334,8 @@ contains
       !-------------------------------------------------
       if (niter.eq.1) then
         !$ time1 = omp_get_wtime()
-        call usur(atm%ugb, atm%vgb, atm%epsa, atm%cos_acbar, atm%sin_acbar, atm%t2a, atm%tskina, atm%cd0a, atm%slope_x, atm%slope_y, &
+        call usur(atm%ugb, atm%vgb, atm%epsa, atm%cos_acbar, atm%sin_acbar, atm%tskina, atm%cd0a, &
+          atm%frst, atm%frlnd, atm%zsa, atm%gams, atm%gamb, atm%synsur, &
           atm%usk, atm%vsk, & 
           atm%us, atm%vs)
         !$ time2 = omp_get_wtime()
@@ -305,7 +360,8 @@ contains
         !$ time1 = omp_get_wtime()
         call clouds(atm%frst, atm%weff, atm%wcld, atm%zsa, atm%t2a, atm%ram, atm%qam, atm%r2a, atm%q2a, atm%wcon, atm%htrop, atm%so4, &    ! in
           atm%tam, atm%gams, atm%gamb, atm%gamt, &    ! in
-          atm%fweff, atm%cld_rh, atm%cld_low, atm%cld, atm%hcld, atm%hcld_rh, atm%hcld_low, atm%clot) ! out
+          atm%fweff, atm%cld_rh, atm%cld_low, atm%cld, atm%hcld, atm%hcld_rh, atm%hcld_low, atm%clot, &    ! out
+          clot_nat=atm%clot_nat)    ! inout, only used with l_diag_rf_so4
         !$ time2 = omp_get_wtime()
         !$ if(l_write_timer) print *,'cld',time2-time1
       endif
@@ -317,7 +373,7 @@ contains
 
       ! lapse rate and height scales of moisture and dust
       !$ time1 = omp_get_wtime()
-      call hscales(atm%frst, atm%ra2a, atm%sha, atm%tskina, atm%tam, atm%qam, atm%wcon, atm%wcld, &  ! in
+      call hscales(atm%frst, atm%ra2a, atm%sha, atm%tskina, atm%tam, atm%qam, atm%ram, atm%tsl, atm%wcon, atm%wcld, &  ! in
         atm%had_fi, atm%had_width, &   ! in
         atm%gams, atm%gamb, atm%gamt, atm%hrm, &    ! inout
         atm%hqeff, atm%hdust)    ! out
@@ -327,7 +383,7 @@ contains
       ! vertical profiles of temperature, humidity and dust
       !$ time1 = omp_get_wtime()
       call vesta(atm%zsa, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, atm%ram, atm%hrm, atm%dam, atm%hdust, &  ! in
-        atm%A_trop, atm%W_strat, atm%dtcol, atm%t3, atm%q3, atm%tp, atm%d3, atm%ttrop)    ! out
+        atm%A_trop, atm%W_strat, atm%dtcol, atm%t3, atm%q3, atm%tp, atm%d3, atm%ttrop, atm%rzs)    ! out
       !$ time2 = omp_get_wtime()
       !$ if(l_write_timer .and. niter.eq.1) print *,'vesta',(time2-time1)*nstep_fast
 
@@ -348,11 +404,11 @@ contains
       !-------------------------------------------------
       if (niter.eq.1) then
         !$ time1 = omp_get_wtime()
-        call synop(atm%frst, atm%zs, atm%uterf, atm%vterf, atm%u3(:,:,k700), atm%v3(:,:,k700), atm%us, atm%vs, atm%tp, &    ! in
-          atm%zsa, atm%cda, atm%cd, atm%epsa, &    ! in
-          atm%sam, atm%cdif, &    ! inout
-          atm%synprod, atm%syndiss, atm%synadv, atm%syndif, atm%synsur, atm%winda, atm%wind, atm%taux, atm%tauy, &  ! out 
-          atm%diffx, atm%diffy, atm%wsyn)    ! out
+        call synop(atm%frst, atm%zs, atm%uter, atm%vter, atm%u3, atm%v3, atm%us, atm%vs, atm%tp, &    ! in
+          atm%zsa, atm%cda, atm%cd, atm%epsa, atm%tskin, atm%t2, &    ! in
+          atm%eke, atm%cdif, &    ! inout
+          atm%synprod, atm%synsur, atm%winda, atm%wind, atm%taux, atm%tauy, &  ! out 
+          atm%diffx, atm%diffy, atm%diffx_wtr, atm%diffy_wtr, atm%wsyn)    ! out
         !$ time2 = omp_get_wtime()
         !$ if(l_write_timer) print *,'synop',time2-time1
       endif
@@ -360,12 +416,14 @@ contains
       !-------------------------------------------------
       ! advection-diffusion
       !-------------------------------------------------
+      ! eddy depth of the macro-diffusion (only if c_diff_depth > 0), from t3/z3l just updated by vesta
+      call diff_depth_update(atm%t3, atm%zsa)
       !$ time1 = omp_get_wtime()
       call adifa(atm%fax, atm%fay, &
         atm%fax_psi, atm%fay_psi, atm%fax_psi_topo, atm%fay_psi_topo, &   ! in
-        atm%tp, atm%q3, atm%d3, atm%cam, &
-        atm%diffx, atm%diffy, &   ! in
-        atm%convdse, atm%convwtr_adv, atm%convwtr_dif, atm%convdst, atm%convco2, &   ! out 
+        atm%tp, atm%t3, atm%q3, atm%d3, atm%cam, &
+        atm%diffx, atm%diffy, atm%diffx_wtr, atm%diffy_wtr, &   ! in
+        atm%convdse, atm%convwtr_adv, atm%convdst, atm%convco2, &   ! out 
         atm%faxdse, atm%faxwtr, atm%faxdst, atm%faxco2, &  ! out
         atm%faydse, atm%faywtr, atm%faydst, atm%fayco2, &  ! out
         atm%fdxdse, atm%fdxwtr, atm%fdxdst, atm%fdxco2, &  ! out
@@ -379,65 +437,73 @@ contains
       ! diffusion of the prognostic columns - zonal and meridional
       !-------------------------------------------------
       !$ time1 = omp_get_wtime()
-      if (l_diff_impl) then
-        call diffuse_impl(atm%diffx, atm%diffy, &   ! in
-          atm%ra2a, atm%hdust, atm%fdxdse, atm%fdxwtr, atm%fdxdst, atm%fdxco2, &                                  ! in
-          atm%fdydse, atm%fdywtr, atm%fdydst, atm%fdyco2, &                                                       ! in
-          atm%tam, atm%wcon, atm%dam, atm%cam, &                                                                  ! inout
-          atm%convwtr_dif)                                                                                        ! out
-      endif
+      call diffuse_impl(atm%diffx, atm%diffy, atm%diffx_wtr, atm%diffy_wtr, &   ! in
+        atm%ra2a, atm%hdust, &                                                                                  ! in
+        atm%fdxdse, atm%fdxwtr, atm%fdxdst, atm%fdxco2, &                                                       ! inout, explicit -> realized
+        atm%fdydse, atm%fdywtr, atm%fdydst, atm%fdyco2, &                                                       ! inout, explicit -> realized
+        atm%tam, atm%wcon, atm%dam, atm%cam, &                                                                  ! inout
+        atm%convwtr_dif)                                                                                        ! out
       !$ time2 = omp_get_wtime()
       !$ if(l_write_timer .and. niter.eq.1) print *,'diffuse_impl',(time2-time1)*nstep_fast
 
+      convwtr_raw = atm%convwtr_adv
       !-------------------------------------------------
       ! grid-scale (2dx) checkerboard control on the convergences
       !-------------------------------------------------
-      if (c_filt_conv.gt.0._wp) call shapiro2dx(atm%convdse, sqr, c_filt_conv, nord_filt_conv)
-      ! the same linear filter on the diagnostic parts, so that they stay comparable
-      ! with the filtered convdse they are a part of
       if (c_filt_conv.gt.0._wp) then
-        call shapiro2dx(atm%convdse_psi, sqr, c_filt_conv, nord_filt_conv)
-        call shapiro2dx(atm%convdse_psi_topo, sqr, c_filt_conv, nord_filt_conv)
+        call shapiro2dx(atm%convdse,     sqr, c_filt_conv, nord_filt_conv)
+        call shapiro2dx(atm%convwtr_adv, sqr, c_filt_conv, nord_filt_conv)
+        call shapiro2dx(atm%convwtr_dif, sqr, c_filt_conv, nord_filt_conv)
+        if (l_dust) call shapiro2dx(atm%convdst, sqr, c_filt_conv, nord_filt_conv)
       endif
-      if (l_diff_impl) then
-        ! implicit: filter the advective convergence AND the implicit diffusive convergence. 
-        if (c_filt_conv.gt.0._wp) then
-          call shapiro2dx(atm%convwtr_adv, sqr, c_filt_conv, nord_filt_conv)
-          call shapiro2dx(atm%convwtr_dif, sqr, c_filt_conv, nord_filt_conv)
-        endif
-        atm%convwtr(:,:) = atm%convwtr_adv(:,:) + atm%convwtr_dif(:,:)
-      else
-        ! explicit: advection and diffusion both enter the budget tendency, so form the total convergence and filter that 
-        atm%convwtr(:,:) = atm%convwtr_adv(:,:) + atm%convwtr_dif(:,:)
-        if (c_filt_conv.gt.0._wp) call shapiro2dx(atm%convwtr, sqr, c_filt_conv, nord_filt_conv)
-      endif
-      ! dust: same treatment as convdse (the implicit diffusive increment is already in dam).
-      if (l_dust .and. c_filt_conv.gt.0._wp) call shapiro2dx(atm%convdst, sqr, c_filt_conv, nord_filt_conv)
+      !-------------------------------------------------
+      ! polar zonal Fourier filter on the convergences: damps the zonal waves that are shorter, in metres,
+      ! than the shortest wave resolved at lat_filt_conv_polar (Arakawa-Lamb taper). The 2dx Shapiro filter
+      ! counts wavelengths in grid cells, so it spares the 4-7dx (100-170 km at 87.5N) polar-row noise.
+      ! Applied AFTER the Shapiro filter: its meridional sweep mixes neighbouring rows and would put the
+      ! shorter waves of the row equatorward back onto the filtered polar rows.
+      !-------------------------------------------------
+      call polar_filter_taper(atm%convdse, cost, cos(lat_filt_conv_polar*pi/180._wp), n_filt_polar)
+      call polar_filter_taper(atm%convwtr_adv, cost, cos(lat_filt_conv_polar*pi/180._wp), n_filt_polar)
+      call polar_filter_taper(atm%convwtr_dif, cost, cos(lat_filt_conv_polar*pi/180._wp), n_filt_polar)
+      if (l_dust) call polar_filter_taper(atm%convdst, cost, cos(lat_filt_conv_polar*pi/180._wp), n_filt_polar)
+
+      ! the advective part is what drains the column water in time_step: keep the filters from emptying it
+      ! (rows mixed by the polar Fourier filter take the withheld water from the whole row)
+      call limit_filt_wtr(atm%convwtr_adv, convwtr_raw, sqr, atm%wcon, atm%W_strat+wfrac_filt_min*atm%A_trop, atm%evpa, tstep, &
+        max(1,nord_filt_conv), rowfull=(cost.lt.cos(lat_filt_conv_polar*pi/180._wp)))
+
+      atm%convwtr(:,:) = atm%convwtr_adv(:,:) + atm%convwtr_dif(:,:)
 
       !-------------------------------------------------
       ! time step, prognostic equations for temperature, humidity and dust
       !-------------------------------------------------
       !$ time1 = omp_get_wtime()
-      call time_step(atm%frst, atm%zs, atm%zsa, atm%ps, atm%psa, atm%ra2a, atm%evpa, atm%convwtr, atm%convwtr_adv, atm%wcon, atm%A_trop, atm%W_strat, atm%dtcol, atm%eke, &   ! in
+      call time_step(atm%frst, atm%zs, atm%zsa, atm%ps, atm%psa, atm%ra2a, atm%evpa, atm%convwtr, atm%convwtr_adv, atm%wcon, atm%A_trop, atm%W_strat, atm%dtcol, atm%eke_era_clim, &   ! in
         atm%tskin, atm%convdse, atm%rb_atm, atm%sha, atm%gams, atm%gamb, atm%gamt, atm%hrm, atm%htrop, &     ! in
         atm%evp, atm%wind, atm%Cde, q2_lag, &     ! in
         atm%convdst, atm%dust_emis, atm%dust_dep, atm%hdust, &     ! in
         atm%convco2, atm%co2flx, &     ! in
         atm%dtcol_prev, &   ! inout
         atm%tam, atm%qam, atm%dam, atm%cam, atm%prc, atm%prcw, atm%prcs, atm%prc_conv, atm%prc_over, &   ! inout
-        atm%q2, atm%q2a, atm%ram, atm%r2, atm%r2a, atm%tsl, atm%tsksl, atm%t2, atm%t2a, atm%tskina, atm%error)  ! out
+        atm%q2, atm%q2a, atm%ram, atm%r2, atm%r2a, atm%tsl, atm%tlay, atm%t2, atm%t2a, atm%tskina, atm%error)  ! out
       !$ time2 = omp_get_wtime()
       !$ if(l_write_timer .and. niter.eq.1) print *,'time_Step',(time2-time1)*nstep_fast
 
       if (atm%error) exit
 
-      ! CFL / diffusion stability diagnostic (per latitude; prints running max on the last sub-step).
-      ! Always on with the flux corrected transport: its low order leg is donor cell, so the
-      ! monotonicity of the limiter rests on the mass Courant number staying below 1.
-      if (l_write_timer .or. i_adv.eq.2) call cfl_diag(l_write_timer.and.niter.eq.nstep_fast, atm%u3, atm%v3, atm%fax, atm%fay, &
-        atm%diffx, atm%diffy)
+      ! CFL / diffusion stability diagnostic (per latitude; prints running max on the last sub-step)
+      if (l_write_timer) call cfl_diag(l_write_timer.and.niter.eq.nstep_fast, atm%u3, atm%v3, atm%fax, atm%fay, &
+        max(atm%diffx,atm%diffx_wtr), max(atm%diffy,atm%diffy_wtr))
 
     enddo
+
+    !-------------------------------------------------
+    ! diagnostic energy flux equator from boundary fluxes and column energy storage
+    !-------------------------------------------------
+    call efe_diag(atm%rb_atm, atm%sha, atm%lha, cheat, atm%tam, atm%dtcol, atm%wcon, sqr, dt_atm, &  ! in
+      atm%tcol_prev, atm%wcon_prev, &  ! inout
+      atm%aht_eq, atm%efe)   ! out
 
     ! mean precipitation over fast time steps
     atm%prc  = atm%prc/nstep_fast
@@ -452,10 +518,22 @@ contains
     if (l_feedbacks .and. time_feedback_save) then
       ! save fields needed for feedback analysis in derived type fb
       call feedback_save(atm%co2, atm%tam, atm%cld, atm%hcld, atm%clot, atm%gams, atm%gamb, atm%gamt, &
-        atm%htrop, atm%ttrop, atm%ram, atm%hrm, atm%hqeff, atm%q2, atm%aerosol_ot, atm%aerosol_im, atm%so4, &
+        atm%htrop, atm%ttrop, atm%ram, atm%hrm, atm%hqeff, atm%wcon, atm%q2, atm%aerosol_ot, atm%aerosol_im, atm%so4, &
         atm%frst, atm%tskin, atm%t2, atm%alb_vu_s, atm%alb_vu_c, atm%alb_ir_s, atm%alb_ir_c, atm%flwr_up_sur, &
         fb)
     endif
+
+    !-------------------------------------------------
+    ! monthly mean 2m temperature of the current year (grid cell mean and over land)
+    !-------------------------------------------------
+    if (time_soy_atm) then
+      atm%t2m_mon = 0._wp
+      atm%t2m_mon_lnd = 0._wp
+    endif
+    atm%t2m_mon(:,:,mon) = atm%t2m_mon(:,:,mon) + sum(atm%t2*atm%frst,3)/nstep_mon_atm
+    where (atm%frst(:,:,i_lnd).gt.0._wp)
+      atm%t2m_mon_lnd(:,:,mon) = atm%t2m_mon_lnd(:,:,mon) + atm%t2(:,:,i_lnd)/nstep_mon_atm
+    endwhere
 
    return
 
@@ -491,10 +569,11 @@ contains
     integer,  save :: nrep  = 0            ! annual FCT reports issued so far
 
     ! update the per-latitude running maxima from the current sub-step
+    !$omp parallel do private(i,j,k,umax,vmax,dxmax,dymax,cimax,comax,fin,fout,mass)
     do j=1,jm
       umax = 0._wp; vmax = 0._wp; dxmax = 0._wp; dymax = 0._wp; cimax = 0._wp; comax = 0._wp
-      do i=1,im
-        do k=1,km
+      do k=1,km
+        do i=1,im
           umax = max(umax, abs(u3(i,j,k)))
           vmax = max(vmax, abs(v3(i,j,k)))
           ! mass entering cell (i,j,k) through its four faces; this, not u*dt/dx and not
@@ -511,7 +590,9 @@ contains
             comax = max(comax, tstep*fout/mass)
           endif
         enddo
-        dxmax = max(dxmax, diffx(i,j))   ! worst diffusivity over tracers
+      enddo
+      do i=1,im
+        dxmax = max(dxmax, diffx(i,j)+diff_stab)   ! worst diffusivity over tracers
         dymax = max(dymax, diffy(i,j))
       enddo
       cx_max(j) = max(cx_max(j), umax*tstep/dxt(j))
@@ -521,6 +602,7 @@ contains
       dx_max(j) = max(dx_max(j), dxmax*tstep/dxt(j)**2)
       dy_max(j) = max(dy_max(j), dymax*tstep/dy**2)
     enddo
+    !$omp end parallel do
 
     ! with FCT, warn as soon as the inflow mass Courant passes 1 - beyond it the low
     ! order leg is no longer a convex combination and the limiter silently falls back
@@ -568,7 +650,8 @@ contains
 
     print *
     print '(a,es10.3,a)', ' ===== atm CFL / diffusion stability (running max over run), tstep =',tstep,' s ====='
-    print '(a)',          '   donor-cell advection stable if Courant < 1 ; explicit diffusion stable if (Dx+Dy) < 0.5'
+    print '(a)',          '   donor-cell advection stable if Courant < 1 ; diffusion numbers Dx+Dy > 0.5 would be unstable'
+    print '(a)',          '   explicitly, the implicit ADI solve is not limited by them (they show how strongly it damps)'
     print '(a)',          '   C_in is the condition the FCT limiter needs; C_out is shown only to expose the'
     print '(a)',          '   per-level horizontal mass divergence, which is balanced by the vertical mass flux.'
     print '(a)',          '   r_dse, r_wtr = share of the available antidiffusion admitted (1 = centred, 0 = upstream),'
@@ -628,12 +711,17 @@ contains
       ! read restart file
 
       call atm_read_restart(trim(restart_in_dir)//"/atm_restart.nc",atm)
+      ! rzs is not in the restart: isothermal T0 column until vesta's first call
+      atm%rzs = max(atm%zsa,0._wp)/T0
 
     else
       ! initial atmosperic state without restart      
       
       atm%had_fi   = 0._wp
       atm%had_width = pi/3._wp
+      atm%aslp_temp_hnday = 0._wp
+      atm%aslp_temp_hnyr = 0._wp
+      atm%aslp_temp_lc = 9999._wp   ! not yet initialised: set from the first call's contrast
 
        do i=1,im
         do j=1,jm
@@ -651,7 +739,8 @@ contains
          atm%t2a(i,j) = atm%tam(i,j)
          atm%tskina(i,j) = atm%tam(i,j)
          atm%tsl(i,j) = atm%tam(i,j)
-         atm%tsksl(i,j) = atm%tam(i,j)
+         atm%tlay(i,j) = atm%tam(i,j)
+         atm%rzs(i,j) = max(zsa(i,ja),0._wp)/T0
          atm%gams(i,j) = 5.e-3_wp
          atm%gamb(i,j) = 5.e-3_wp
          atm%gamt(i,j) = 8.e-3_wp
@@ -679,14 +768,16 @@ contains
          atm%htrop(i,j) = 12.e3_wp*(1._wp+0.5_wp*cost(j))
          atm%rb_sur(i,j) = 0._wp
          atm%rb_atm(i,j) = 0._wp
-         atm%sam(i,j) = 0._wp
+         atm%eke(i,j) = 0._wp
          atm%cdif(i,j) = 0._wp
          atm%ps(i,j,:) = p0
          atm%psa(i,j) = p0
          atm%slp(i,j) = p0
          atm%aslp(i,j) = 0._wp      
-         atm%aslp_topo(i,j) = 0._wp      
-         atm%dz500(i,j) = 0._wp      
+         atm%aslp_sw_topo(i,j) = 0._wp
+         atm%aslp_sw_eddy(i,j) = 0._wp
+         atm%aslp_temp_hcoef(i,j,:) = 0._wp
+         atm%aslp_temp_hacc(i,j,:) = 0._wp
 
          atm%winda(i,j) = 1._wp
          atm%wind(i,j,:) = 1._wp
@@ -699,6 +790,9 @@ contains
          atm%uab(i,j) = 0._wp
          atm%vab(i,j) = 0._wp
          atm%wsyn(i,j) = 0._wp
+         atm%t2m_mon(i,j,:) = T0+15._wp       ! first-year global mean temperature
+         atm%t2m_mon_lnd(i,j,:) = T0+20._wp   ! first-year coldest month temperature over land
+         atm%synsur(i,j,:) = synsurmin   ! read by usur on the first substep, before synop sets it
          atm%wcld(i,j) = 0._wp
          atm%weff(i,j) = 0._wp
          atm%woro(i,j) = 0._wp
@@ -740,15 +834,18 @@ contains
 
          atm%uter = 0._wp  
          atm%vter = 0._wp
-         atm%uterf = 0._wp  
-         atm%vterf = 0._wp
 
          call vesta(atm%zsa, atm%tam, atm%gams, atm%gamb, atm%gamt, atm%htrop, atm%ram, atm%hrm, atm%dam, atm%hdust, &  ! in
-           atm%A_trop, atm%W_strat, atm%dtcol, atm%t3, atm%q3, atm%tp, atm%d3, atm%ttrop)    ! out
+           atm%A_trop, atm%W_strat, atm%dtcol, atm%t3, atm%q3, atm%tp, atm%d3, atm%ttrop, atm%rzs)    ! out
          ! initialize column water from vesta's reconstruction: wcon = ram·A_trop + W_strat
          atm%wcon = atm%ram*atm%A_trop + atm%W_strat
 
     endif
+
+    ! SO4 forcing diagnostic: not in the restart, start from the current clot (adjusts within ~10 days)
+    atm%clot_nat = atm%clot
+    atm%rf_so4_de = 0._wp
+    atm%rf_so4_ie = 0._wp
 
     if (l_feedbacks) then
       call feedback_init(fb)
@@ -757,7 +854,8 @@ contains
 
 
     call monthly2daily(m0,m1,wtm0,wtm1)
-    call nc_read("input/era_interim_monthly_eke_1981_2010_5x5.nc","eke_2_6_int",eke_mon(:,jm:1:-1,1:12),start=[1,1,1],count=[im,jm,12])
+    ! ERA5 all-band (6-hourly, all sub-monthly) 1000-200 hPa EKE above the surface, the reference of the model EKE (analysis/era5_eke)
+    call nc_read("input/era5_eke_all_1981_2010_5x5.nc","eke_all_int_ag",eke_mon(:,jm:1:-1,1:12),start=[1,1,1],count=[im,jm,12])
     eke_mon(:,:,0)   = eke_mon(:,:,12)
     eke_mon(:,:,13)  = eke_mon(:,:,1)
 
@@ -794,6 +892,7 @@ contains
      allocate(atm%solarm(nday_year,jm))
      allocate(atm%cosz(nday_year,24,jm))
      allocate(atm%coszm(nday_year,jm))
+     allocate(atm%coszm_sw(nday_year,jm)); atm%coszm_sw = 0._wp
 
      allocate(atm%cam(im,jm))  
      allocate(atm%co2flx(im,jm))
@@ -805,11 +904,9 @@ contains
 
      allocate(atm%zs(im,jm,nm))
      allocate(atm%zsa(im,jm))
-     allocate(atm%zsa_smooth(im,jm))
      allocate(atm%slope(im,jm))
      allocate(atm%slope_x(im,jm))
      allocate(atm%slope_y(im,jm))
-     allocate(atm%pzsa0(im,jm))
      allocate(atm%pzsa(im,jm))
      allocate(atm%frlnd(im,jm))
      allocate(atm%frocn(im,jm))
@@ -830,9 +927,19 @@ contains
      allocate(atm%W_strat(im,jm))
      allocate(atm%dtcol(im,jm))
      allocate(atm%dtcol_prev(im,jm))
-     ! sentinel: time_step seeds dtcol_prev from the first dtcol it sees, so no restart field
-     ! is needed and the first step carries no spurious correction
+     ! sentinel: time_step seeds dtcol_prev from the first dtcol it sees (cold start, or a restart file
+     ! without it), so the first step carries no spurious correction
      atm%dtcol_prev(:,:) = dtcol_prev_unset
+     allocate(atm%tcol_prev(im,jm))
+     allocate(atm%wcon_prev(im,jm))
+     ! sentinel: the energy flux equator diagnostic takes its storage term from the next call on
+     atm%tcol_prev(:,:) = col_prev_unset
+     atm%wcon_prev(:,:) = col_prev_unset
+     atm%aht_eq  = 0._wp
+     atm%efe     = 0._wp
+     atm%ficz    = 0._wp
+     allocate(atm%mtz(jm))
+     atm%mtz     = 0._wp
      allocate(atm%cld_rh(im,jm)) 
      allocate(atm%cld_low(im,jm)) 
      allocate(atm%cld(im,jm)) 
@@ -856,6 +963,9 @@ contains
      allocate(atm%aerosol_ot(im,jm)) 
      allocate(atm%aerosol_im(im,jm)) 
      allocate(atm%so4(im,jm))
+     allocate(atm%clot_nat(im,jm))
+     allocate(atm%rf_so4_de(im,jm))
+     allocate(atm%rf_so4_ie(im,jm))
      allocate(atm%o3(im,jm,kmc)) 
 
      allocate(atm%hdust(im,jm)) 
@@ -887,7 +997,7 @@ contains
      allocate(atm%sha(im,jm))
      ! sha is set by the coupler each step, but hscales reads it and it enters a tanh, so it must
      ! not be undefined on the first call. Zero puts gam_s at the midpoint of (gams_min,
-     ! gams_max), which is harmless.
+     ! the unstable limit gamb+dgams), which is harmless.
      atm%sha(:,:) = 0._wp
      allocate(atm%lha(im,jm))
      allocate(atm%evpa(im,jm))
@@ -913,11 +1023,13 @@ contains
      allocate(atm%tsl_dat(im,jm))
      allocate(atm%ps(im,jm,nm))
      allocate(atm%psa(im,jm))
-     allocate(atm%atsl(im,jm))
      allocate(atm%aslp(im,jm))
      allocate(atm%aslp_temp(im,jm))
-     allocate(atm%aslp_topo(im,jm))
-     allocate(atm%dz500(im,jm))
+     allocate(atm%aslp_sw_topo(im,jm))
+     allocate(atm%aslp_sw_eddy(im,jm))
+     allocate(atm%aslp_temp_hcoef(im,jm,2*n_slp_clim_harm+1))
+     allocate(atm%aslp_temp_hacc(im,jm,2*n_slp_clim_harm+1))
+     allocate(atm%aslp_temp_lc(jm))
      allocate(atm%us(im,jm,nm))
      allocate(atm%vs(im,jm,nm))
      allocate(atm%usk(im,jm))
@@ -941,8 +1053,6 @@ contains
      allocate(atm%v3(im,jm,km))
      allocate(atm%uter(im,jm,km))
      allocate(atm%vter(im,jm,km))
-     allocate(atm%uterf(im,jm,km))
-     allocate(atm%vterf(im,jm,km))
      allocate(atm%fax(imc,jm,km))
      allocate(atm%faxo(imc,jm,km))
      allocate(atm%fay(im,jmc,km))
@@ -1021,18 +1131,20 @@ contains
      allocate(atm%lwr_cld(im,jm))
 
      allocate(atm%tsl(im,jm))
-     allocate(atm%tsksl(im,jm))
+     allocate(atm%tlay(im,jm))
+     allocate(atm%rzs(im,jm))
 
+     allocate(atm%eke_era_clim(im,jm))
      allocate(atm%eke(im,jm))
-     allocate(atm%sam(im,jm))
      allocate(atm%synprod(im,jm))
-     allocate(atm%syndiss(im,jm))
-     allocate(atm%synadv(im,jm))
-     allocate(atm%syndif(im,jm))
      allocate(atm%synsur(im,jm,nm))
+     allocate(atm%t2m_mon(im,jm,nmon_year))
+     allocate(atm%t2m_mon_lnd(im,jm,nmon_year))
      allocate(atm%cdif(im,jm) )    
      allocate(atm%diffx(imc,jm))
      allocate(atm%diffy(im,jmc))
+     allocate(atm%diffx_wtr(imc,jm))
+     allocate(atm%diffy_wtr(im,jmc))
 
    return
 
@@ -1072,6 +1184,7 @@ contains
      deallocate(atm%solarm)
      deallocate(atm%cosz)
      deallocate(atm%coszm)
+     deallocate(atm%coszm_sw)
 
      deallocate(atm%cam)  
      deallocate(atm%co2flx)
@@ -1081,13 +1194,13 @@ contains
      deallocate(atm%idivide_pac_atl)
      deallocate(atm%idivide_atl_indpac)
 
+     deallocate(atm%pl)
+     deallocate(atm%zl)
      deallocate(atm%zs)
      deallocate(atm%zsa)
-     deallocate(atm%zsa_smooth)
      deallocate(atm%slope)
      deallocate(atm%slope_x)
      deallocate(atm%slope_y)
-     deallocate(atm%pzsa0)
      deallocate(atm%pzsa)
      deallocate(atm%frlnd)
      deallocate(atm%frocn)
@@ -1108,6 +1221,9 @@ contains
      deallocate(atm%W_strat)
      deallocate(atm%dtcol)
      deallocate(atm%dtcol_prev)
+     deallocate(atm%tcol_prev)
+     deallocate(atm%mtz)
+     deallocate(atm%wcon_prev)
      deallocate(atm%cld_rh) 
      deallocate(atm%cld_low) 
      deallocate(atm%cld) 
@@ -1131,6 +1247,9 @@ contains
      deallocate(atm%aerosol_ot) 
      deallocate(atm%aerosol_im) 
      deallocate(atm%so4) 
+     deallocate(atm%clot_nat)
+     deallocate(atm%rf_so4_de)
+     deallocate(atm%rf_so4_ie)
      deallocate(atm%o3) 
 
      deallocate(atm%hdust) 
@@ -1184,11 +1303,13 @@ contains
      deallocate(atm%tsl_dat)
      deallocate(atm%ps)
      deallocate(atm%psa)
-     deallocate(atm%atsl)
      deallocate(atm%aslp)
      deallocate(atm%aslp_temp)
-     deallocate(atm%aslp_topo)
-     deallocate(atm%dz500)
+     deallocate(atm%aslp_sw_topo)
+     deallocate(atm%aslp_sw_eddy)
+     deallocate(atm%aslp_temp_hcoef)
+     deallocate(atm%aslp_temp_hacc)
+     deallocate(atm%aslp_temp_lc)
      deallocate(atm%us)
      deallocate(atm%vs)
      deallocate(atm%usk)
@@ -1214,8 +1335,6 @@ contains
      deallocate(atm%w3_nt)
      deallocate(atm%uter)
      deallocate(atm%vter)
-     deallocate(atm%uterf)
-     deallocate(atm%vterf)
      deallocate(atm%fax)
      deallocate(atm%faxo)
      deallocate(atm%fay)
@@ -1232,6 +1351,8 @@ contains
      deallocate(atm%convdse_psi_topo)
      deallocate(atm%diffx)
      deallocate(atm%diffy)
+     deallocate(atm%diffx_wtr)
+     deallocate(atm%diffy_wtr)
 
      deallocate(atm%convdse)
      deallocate(atm%convwtr)
@@ -1292,15 +1413,15 @@ contains
      deallocate(atm%lwr_cld)
 
      deallocate(atm%tsl)
-     deallocate(atm%tsksl)
+     deallocate(atm%tlay)
+     deallocate(atm%rzs)
 
+     deallocate(atm%eke_era_clim)
      deallocate(atm%eke)
-     deallocate(atm%sam)
      deallocate(atm%synprod)
-     deallocate(atm%syndiss)
-     deallocate(atm%synadv)
-     deallocate(atm%syndif)
      deallocate(atm%synsur)
+     deallocate(atm%t2m_mon)
+     deallocate(atm%t2m_mon_lnd)
      deallocate(atm%cdif)    
 
    return
@@ -1326,7 +1447,10 @@ contains
     call nc_write_dim(fnm,"nm",x=1,dx=1,nx=nm)
     call nc_write_dim(fnm,"plev",x=pl(1:km),axis="z")
     call nc_write_dim(fnm,"plevc",x=pl(1:kmc),axis="z")
+    call nc_write_dim(fnm,"latc",x=1,dx=1,nx=jmc)
     call nc_write_dim(fnm,"x",x=[1])
+    call nc_write_dim(fnm,"mon",x=1,dx=1,nx=nmon_year)
+    call nc_write_dim(fnm,"nharm",x=1,dx=1,nx=2*n_slp_clim_harm+1)
 
     call nc_write(fnm,"had_fi   ",     atm%had_fi   ,     dim1="x",  long_name="",units="")
     call nc_write(fnm,"had_width",     atm%had_width,     dim1="x",  long_name="",units="")
@@ -1337,7 +1461,7 @@ contains
     call nc_write(fnm,"t2       ",     atm%t2       ,     dims=["lon","lat","nm "],long_name="",units="")
     call nc_write(fnm,"tskin    ",     atm%tskin    ,     dims=["lon","lat","nm "],long_name="",units="")
     call nc_write(fnm,"tsl      ",     atm%tsl      ,     dims=["lon","lat"],long_name="",units="")
-    call nc_write(fnm,"tsksl     ",     atm%tsksl     ,     dims=["lon","lat"],long_name="",units="")
+    call nc_write(fnm,"tlay     ",     atm%tlay     ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"gams     ",     atm%gams     ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"gamb     ",     atm%gamb     ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"gamt     ",     atm%gamt     ,     dims=["lon","lat"],long_name="",units="")
@@ -1363,13 +1487,16 @@ contains
     call nc_write(fnm,"htrop    ",     atm%htrop    ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"ttrop    ",     atm%ttrop    ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"rb_sur   ",     atm%rb_sur   ,     dims=["lon","lat"],long_name="",units="")
-    call nc_write(fnm,"sam      ",     atm%sam      ,     dims=["lon","lat"],long_name="",units="")
+    call nc_write(fnm,"eke      ",     atm%eke      ,     dims=["lon","lat"],long_name="eddy kinetic energy",units="m2/s2")
     call nc_write(fnm,"cdif     ",     atm%cdif     ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"slp      ",     atm%slp      ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"ps       ",     atm%ps       ,     dims=["lon","lat","nm "],long_name="",units="")
     call nc_write(fnm,"aslp     ",     atm%aslp     ,     dims=["lon","lat"],long_name="",units="")
-    call nc_write(fnm,"aslp_topo",     atm%aslp_topo,     dims=["lon","lat"],long_name="",units="")
-    call nc_write(fnm,"dz500    ",     atm%dz500    ,     dims=["lon","lat"],long_name="",units="")
+    call nc_write(fnm,"aslp_temp_hcoef",atm%aslp_temp_hcoef,dims=["lon  ","lat  ","nharm"],long_name="",units="")
+    call nc_write(fnm,"aslp_temp_hacc",atm%aslp_temp_hacc,dims=["lon  ","lat  ","nharm"],long_name="",units="")
+    call nc_write(fnm,"aslp_temp_hnday",atm%aslp_temp_hnday,dim1="x",long_name="",units="")
+    call nc_write(fnm,"aslp_temp_hnyr",atm%aslp_temp_hnyr,dim1="x",long_name="",units="")
+    call nc_write(fnm,"aslp_temp_lc",atm%aslp_temp_lc,dims=["lat"],long_name="",units="K")
     call nc_write(fnm,"winda    ",     atm%winda    ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"wind     ",     atm%wind     ,     dims=["lon","lat","nm "],long_name="",units="")
     call nc_write(fnm,"us       ",     atm%us       ,     dims=["lon","lat","nm "],long_name="",units="")
@@ -1389,6 +1516,12 @@ contains
     call nc_write(fnm,"f_ice_lake ",   atm%f_ice_lake,    dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"frst     ",     atm%frst     ,     dims=["lon","lat","nm "],long_name="",units="")
     call nc_write(fnm,"Cde      ",     atm%Cde      ,     dims=["lon","lat","nm "],long_name="",units="")
+    call nc_write(fnm,"efe      ",     atm%efe      ,     dim1="x",  long_name="energy flux equator",units="deg")
+    call nc_write(fnm,"ficz     ",     atm%ficz     ,     dim1="x",  long_name="ITCZ latitude of the meridional cell geometry",units="rad")
+    call nc_write(fnm,"fdydse   ",     atm%fdydse   ,     dims=["lon ","latc"],long_name="meridional diffusive DSE flux, read by zslp before adifa",units="kg/s*K")
+    call nc_write(fnm,"tcol_prev",     atm%tcol_prev,     dims=["lon","lat"],long_name="column temperature tam+dtcol at the previous step",units="K")
+    call nc_write(fnm,"wcon_prev",     atm%wcon_prev,     dims=["lon","lat"],long_name="column water at the previous step",units="kg/m2")
+    call nc_write(fnm,"dtcol_prev",    atm%dtcol_prev,    dims=["lon","lat"],long_name="dtcol at the previous step",units="K")
     call nc_write(fnm,"zsa      ",     atm%zsa      ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"psa      ",     atm%psa      ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"sigoro   ",     atm%sigoro   ,     dims=["lon","lat"],long_name="",units="")
@@ -1399,6 +1532,12 @@ contains
     call nc_write(fnm,"tp      ",     atm%tp      ,     dims=["lon ","lat ","plev"],long_name="",units="")
     call nc_write(fnm,"q3      ",     atm%q3      ,     dims=["lon ","lat ","plev"],long_name="",units="")
     call nc_write(fnm,"d3      ",     atm%d3      ,     dims=["lon ","lat ","plev"],long_name="",units="")
+    ! read before they are recomputed on the first step: z3 by zslp (before vesta), synsur by usur (before synop)
+    call nc_write(fnm,"z3",            z3,                dims=["lon ","lat ","plev"],long_name="geometric height of the layer centres, from vesta",units="m")
+    call nc_write(fnm,"z3l",           z3l,               dims=["lon  ","lat  ","plevc"],long_name="geometric height of the level interfaces, from vesta",units="m")
+    call nc_write(fnm,"synsur",        atm%synsur,        dims=["lon","lat","nm "],long_name="synoptic surface wind speed",units="m/s")
+    call nc_write(fnm,"t2m_mon",       atm%t2m_mon,       dims=["lon","lat","mon"],long_name="monthly mean 2m temperature",units="K")
+    call nc_write(fnm,"t2m_mon_lnd",   atm%t2m_mon_lnd,   dims=["lon","lat","mon"],long_name="monthly mean 2m temperature over land",units="K")
 
 
    return
@@ -1427,7 +1566,14 @@ contains
     call nc_read(fnm,"tskina   ",     atm%tskina  ) 
     call nc_read(fnm,"tskin    ",     atm%tskin   ) 
     call nc_read(fnm,"tsl      ",     atm%tsl     ) 
-    call nc_read(fnm,"tsksl     ",     atm%tsksl    ) 
+    ! sea level-500 hPa layer-mean temperature (named tsksl in older restarts; recomputed at the first step)
+    if (nc_exists_var(fnm,"tlay")) then
+      call nc_read(fnm,"tlay",     atm%tlay    )
+    else if (nc_exists_var(fnm,"tsksl")) then
+      call nc_read(fnm,"tsksl",    atm%tlay    )
+    else
+      atm%tlay = atm%tam
+    endif
     call nc_read(fnm,"gams     ",     atm%gams    ) 
     call nc_read(fnm,"gamb     ",     atm%gamb    ) 
     call nc_read(fnm,"gamt     ",     atm%gamt    ) 
@@ -1453,13 +1599,33 @@ contains
     call nc_read(fnm,"htrop    ",     atm%htrop   ) 
     call nc_read(fnm,"ttrop    ",     atm%ttrop   ) 
     call nc_read(fnm,"rb_sur   ",     atm%rb_sur  ) 
-    call nc_read(fnm,"sam      ",     atm%sam     ) 
+    if (nc_exists_var(fnm,"eke")) then
+      call nc_read(fnm,"eke",atm%eke)
+    else
+      ! old restart: synoptic energy sam = 2*EKE
+      call nc_read(fnm,"sam",atm%eke)
+      atm%eke = 0.5_wp*atm%eke
+    endif
     call nc_read(fnm,"cdif     ",     atm%cdif    ) 
     call nc_read(fnm,"slp      ",     atm%slp     ) 
     call nc_read(fnm,"ps       ",     atm%ps      ) 
     call nc_read(fnm,"aslp     ",     atm%aslp    ) 
-    call nc_read(fnm,"aslp_topo",     atm%aslp_topo) 
-    call nc_read(fnm,"dz500    ",     atm%dz500   ) 
+    ! seasonal climatology of aslp_temp (c_slp_clim_f<1); restarted from scratch if absent or with another n_slp_clim_harm
+    atm%aslp_temp_hcoef = 0._wp
+    atm%aslp_temp_hacc  = 0._wp
+    atm%aslp_temp_hnday = 0._wp
+    atm%aslp_temp_hnyr  = 0._wp
+    if (nc_exists_var(fnm,"aslp_temp_hcoef")) then
+      if (nc_size(fnm,"nharm").eq.2*n_slp_clim_harm+1) then
+        call nc_read(fnm,"aslp_temp_hcoef",atm%aslp_temp_hcoef)
+        call nc_read(fnm,"aslp_temp_hacc",atm%aslp_temp_hacc)
+        call nc_read(fnm,"aslp_temp_hnday",atm%aslp_temp_hnday)
+        call nc_read(fnm,"aslp_temp_hnyr",atm%aslp_temp_hnyr)
+      endif
+    endif
+    ! land contrast weighting the upstream shift of aslp_temp; re-initialised from the first call if absent
+    atm%aslp_temp_lc = 9999._wp
+    if (nc_exists_var(fnm,"aslp_temp_lc")) call nc_read(fnm,"aslp_temp_lc",atm%aslp_temp_lc)
     call nc_read(fnm,"winda    ",     atm%winda   ) 
     call nc_read(fnm,"wind     ",     atm%wind    ) 
     call nc_read(fnm,"us       ",     atm%us      ) 
@@ -1483,6 +1649,21 @@ contains
     else
       atm%Cde = 1.3e-3_wp
     endif
+    if (nc_exists_var(fnm,"tcol_prev")) then
+      call nc_read(fnm,"efe",       atm%efe      )
+      call nc_read(fnm,"tcol_prev", atm%tcol_prev)
+      call nc_read(fnm,"wcon_prev", atm%wcon_prev)
+    endif
+    if (nc_exists_var(fnm,"dtcol_prev")) then
+      call nc_read(fnm,"dtcol_prev", atm%dtcol_prev)
+    endif
+    ! used by azslp/zslp on the first step, before zslp/adifa set them
+    if (nc_exists_var(fnm,"ficz")) then
+      call nc_read(fnm,"ficz",   atm%ficz  )
+    endif
+    if (nc_exists_var(fnm,"fdydse")) then
+      call nc_read(fnm,"fdydse", atm%fdydse)
+    endif
     call nc_read(fnm,"zsa      ",     atm%zsa     ) 
     call nc_read(fnm,"psa      ",     atm%psa     ) 
     call nc_read(fnm,"sigoro   ",     atm%sigoro  ) 
@@ -1493,6 +1674,11 @@ contains
     call nc_read(fnm,"tp       ",     atm%tp      ) 
     call nc_read(fnm,"q3       ",     atm%q3      ) 
     call nc_read(fnm,"d3       ",     atm%d3      ) 
+    call nc_read(fnm,"z3",          z3 )
+    call nc_read(fnm,"z3l",         z3l)
+    call nc_read(fnm,"synsur",      atm%synsur)
+    call nc_read(fnm,"t2m_mon",     atm%t2m_mon)
+    call nc_read(fnm,"t2m_mon_lnd", atm%t2m_mon_lnd)
 
     print *,'read restart file ',fnm
 

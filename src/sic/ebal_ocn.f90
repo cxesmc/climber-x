@@ -28,8 +28,8 @@ module ebal_ocn_mod
    use precision, only : wp
    use control, only: check_energy
    use constants, only : Le, Lf, q_sat_w
-   use constants, only : cap_a, cap_w, rho_a, rho_w, emis_w, sigma, T0
-   use sic_grid, only : h1
+   use constants, only : cap_a, cap_w, rho_a, emis_w, sigma, T0
+   use sic_grid, only : h1, rho_ocn
    use sic_params, only : rho_sic, dt
 
    implicit none
@@ -80,7 +80,8 @@ contains
     g  = snow * Lf
 
     ! new virtual top ocean layer temperature
-    t_skin = t_skin + (swnet + lwdown - lw - sh - lh - snow*Lf)*dt/(rho_w*cap_w*h1)
+    ! heat capacity of the top ocean layer with the ocean model's density, so that the ocean ends at t_freeze
+    t_skin = t_skin + (swnet + lwdown - lw - sh - lh - snow*Lf)*dt/(rho_ocn*cap_w*h1)
 
     dh_sic = 0._wp
     flux_freeze = 0._wp
@@ -91,7 +92,7 @@ contains
       ! reset t_skin to t_freeze
 
       ! energy released from sea ice formation, positive
-      flux_freeze = rho_w*cap_w*h1 * (t_freeze-t_skin)/dt
+      flux_freeze = rho_ocn*cap_w*h1 * (t_freeze-t_skin)/dt
 
       ! reset temperature
       t_skin = t_freeze

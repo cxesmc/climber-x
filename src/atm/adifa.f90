@@ -27,13 +27,15 @@
 module adifa_mod
 
   use atm_params, only : wp
-  use atm_params, only : cp
+  use atm_params, only : diff_stab, c_diff_slope, diff_slope_max
+  use atm_params, only : cp, Rd
   use atm_params, only : tstep
-  use atm_params, only : l_diff_impl, l_dust, i_adv
+  use atm_params, only : l_dust, i_adv
   use atm_params, only : l_write_timer
-  use atm_grid, only : im, imc, jm, jmc, km
-  use atm_grid, only : dplt, dplx, dply, dplx_dif, dply_dif, dy, dxt, dxu, sqr
-  use adv_fct_mod, only : fct_ratios
+  use atm_grid, only : im, imc, jm, jmc, km, kdif_top
+  use atm_grid, only : dplt, dplx, dply, dplx_dif, dply_dif, dplx_dif0, dy, dxt, dxu, sqr
+  use atm_grid, only : pl, z3l
+  use adv_fct_mod, only : fct_level, fct_diag_add
   !$ use omp_lib
 
   implicit none
@@ -56,8 +58,8 @@ contains
   !              :  water and dust
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   subroutine adifa(fax, fay, fax_psi, fay_psi, fax_psi_topo, fay_psi_topo, &
-    tp, q3, d3, cam, diffx, diffy, &
-    convdse, convwtr_adv, convwtr_dif, convdst, convco2, faxdse, faxwtr, faxdst, faxco2, faydse, faywtr, faydst, fayco2, &
+    tp, t3, q3, d3, cam, diffx, diffy, diffx_wtr, diffy_wtr, &
+    convdse, convwtr_adv, convdst, convco2, faxdse, faxwtr, faxdst, faxco2, faydse, faywtr, faydst, fayco2, &
     fdxdse, fdxwtr, fdxdst, fdxco2, fdydse, fdywtr, fdydst, fdyco2, &
     convdse_psi, convdse_psi_topo)
 
@@ -71,15 +73,17 @@ contains
     real(wp), intent(in   ) :: fax_psi_topo(:,:,:)
     real(wp), intent(in   ) :: fay_psi_topo(:,:,:)
     real(wp), intent(in   ) :: tp(:,:,:)
+    real(wp), intent(in   ) :: t3(:,:,:)   ! layer temperature, for the isentropic slope of the sloping-mixing term
     real(wp), intent(in   ) :: q3(:,:,:)
     real(wp), intent(in   ) :: d3(:,:,:)
     real(wp), intent(in   ) :: cam(:,:)
     real(wp), intent(in   ) :: diffx(:,:)
     real(wp), intent(in   ) :: diffy(:,:)
+    real(wp), intent(in   ) :: diffx_wtr(:,:)   ! water vapour, dust and CO2
+    real(wp), intent(in   ) :: diffy_wtr(:,:)
     
     real(wp), intent(inout) :: convdse(:,:)
     real(wp), intent(inout) :: convwtr_adv(:,:)   ! advective moisture convergence
-    real(wp), intent(  out) :: convwtr_dif(:,:)   ! explicit diffusive moisture convergence (0 when l_diff_impl, then set by diffuse_impl)
     real(wp), intent(inout) :: convdst(:,:)
     real(wp), intent(inout) :: convco2(:,:)
 
@@ -107,20 +111,27 @@ contains
 
     integer :: i, j, k, imi, jmi
     real(wp) :: tpup, qup, dup, cup
-    real(wp) :: dpl_x, dpl_y
+    real(wp) :: dpl_x, dpl_y, kx
     real(wp) :: tp_ijk, tp_i1jk, tp_ij1k
     real(wp) :: q3_ijk, q3_i1jk, q3_ij1k
     real(wp) :: d3_ijk, d3_i1jk, d3_ij1k
     real(wp) :: c3_ij, c3_i1j, c3_ij1
     real(wp) :: fax_ijk, fay_ijk
-    real(wp) :: fdivdse, fdivwtr, fdivdst, fdivco2
     real(wp) :: cmass, ctp, mc_psi, mc_psi_topo, m_k
     integer :: ipl
     integer :: idg_dse, idg_wtr
+    integer :: n, nfct
+    real(wp), dimension(4,jm,km) :: dacc_dse, dacc_wtr   ! per level limiter diagnostics
+    real(wp), dimension(4,jm,1)  :: dacc_nul             ! not used, the diagnostics are off for these
     real(wp), dimension(imc,jm) :: faxdse_psi, faxdse_psi_topo
     ! tropospheric mass weighted mean of tp, the reference the parts are measured against
     real(wp), dimension(im,jm) :: tp_col
     real(wp), dimension(im,jmc) :: faydse_psi, faydse_psi_topo
+    ! sloping eddy mixing (c_diff_slope > 0)
+    real(wp), parameter :: thz_min = 1.e-3_wp   ! K/m, no cross term in near-neutral (or unstable) layers
+    real(wp) :: pfac(km)                         ! (p/p0)^-kappa of the layer mid pressures, theta = t3*pfac
+    real(wp) :: sl, dzf, thz, thy, thx
+    integer :: klo, kup
 
 
     !-----------------------------------
@@ -151,30 +162,70 @@ contains
         idg_wtr = 2
       endif
 
-      call fct_ratios(km, fax, fay, dplt, tp, rx_dse, ry_dse, idg_dse)
-      call fct_ratios(km, fax, fay, dplt, q3, rx_wtr, ry_wtr, idg_wtr)
-      if (l_dust) call fct_ratios(km, fax, fay, dplt, d3, rx_dst, ry_dst, 0)
-
       ! CO2 is uniform over the column, so its limiter is a single level problem
       ! carried by the column integrated mass flux and the column mass
-      fmx_col(:,:,1) = sum(fax(1:imc,1:jm,1:km),dim=3)
-      fmy_col(:,:,1) = sum(fay(1:im,1:jmc,1:km),dim=3)
-      dm_col(:,:,1)  = sum(dplt(1:im,1:jm,1:km),dim=3)
-      cam_col(:,:,1) = cam(1:im,1:jm)
-      call fct_ratios(1, fmx_col, fmy_col, dm_col, cam_col, rx_co2, ry_co2, 0)
+      !$omp parallel do private(i,j,k)
+      do j=1,jmc
+        do i=1,imc
+          if (j.le.jm) then
+            fmx_col(i,j,1) = 0._wp
+            do k=1,km
+              fmx_col(i,j,1) = fmx_col(i,j,1) + fax(i,j,k)
+            enddo
+          endif
+          if (i.le.im) then
+            fmy_col(i,j,1) = 0._wp
+            do k=1,km
+              fmy_col(i,j,1) = fmy_col(i,j,1) + fay(i,j,k)
+            enddo
+          endif
+          if (i.le.im .and. j.le.jm) then
+            dm_col(i,j,1) = 0._wp
+            do k=1,km
+              dm_col(i,j,1) = dm_col(i,j,1) + dplt(i,j,k)
+            enddo
+            cam_col(i,j,1) = cam(i,j)
+          endif
+        enddo
+      enddo
+      !$omp end parallel do
+
+      ! The limiter of each level is independent of the others, and so is that of each tracer:
+      ! all (tracer, level) pairs are done in one parallel loop, as there are only km levels
+      ! per tracer. Items 1:km are dse, km+1:2km water, 2km+1 CO2 and 2km+2:3km+1 dust.
+      nfct = 2*km+1
+      if (l_dust) nfct = nfct+km
+      !$omp parallel do schedule(dynamic,1) private(n)
+      do n=1,nfct
+        if (n.le.km) then
+          call fct_level(n, fax, fay, dplt, tp, rx_dse, ry_dse, dacc_dse(:,:,n), idg_dse)
+        else if (n.le.2*km) then
+          call fct_level(n-km, fax, fay, dplt, q3, rx_wtr, ry_wtr, dacc_wtr(:,:,n-km), idg_wtr)
+        else if (n.eq.2*km+1) then
+          call fct_level(1, fmx_col, fmy_col, dm_col, cam_col, rx_co2, ry_co2, dacc_nul(:,:,1), 0)
+        else
+          call fct_level(n-2*km-1, fax, fay, dplt, d3, rx_dst, ry_dst, dacc_nul(:,:,1), 0)
+        endif
+      enddo
+      !$omp end parallel do
+      if (idg_dse.gt.0) call fct_diag_add(km, dacc_dse, idg_dse)
+      if (idg_wtr.gt.0) call fct_diag_add(km, dacc_wtr, idg_wtr)
 
     endif
 
 
-    !$omp parallel do private(i, j, k, imi, jmi, tpup, qup, dup, cup, dpl_x, dpl_y) &
+    do k=1,km
+      pfac(k) = (0.5_wp*(pl(k)+pl(k+1)))**(-Rd/cp)
+    enddo
+
+    !$omp parallel do collapse(2) private(i, j, k, imi, jmi, tpup, qup, dup, cup, dpl_x, dpl_y, kx) &
+    !$omp private (sl, dzf, thz, thy, thx, klo, kup) &
     !$omp private (tp_ijk, tp_i1jk, tp_ij1k, q3_ijk, q3_i1jk, q3_ij1k, d3_ijk, d3_i1jk, d3_ij1k, c3_ij, c3_i1j, c3_ij1, fax_ijk, fay_ijk) &
     !$omp private (ipl, cmass, ctp, m_k) 
     do j=1,jm
-
-      jmi=max(1,j-1)
-
       do i=1,im
 
+        jmi=max(1,j-1)
         imi=i-1
         if (imi.eq.0) imi=im
 
@@ -308,87 +359,141 @@ contains
           ! diffusive fluxes
           !-----------------------------------
 
-          if (k.le.km-2) then   ! limit to troposphere
+          if (k.le.kdif_top) then   ! up to the layer holding p_top_diff
 
             !-----------------------------------
-            ! zonal diffusive fluxes; the face mass carries the vertical profile of the diffusivity (h_diff)
+            ! zonal diffusive fluxes; the face mass carries the vertical profile of the diffusivity.
+            ! zonal diffusivity = EKE macro-diffusivity diffx + uniform numerical-stabilisation diffusivity diff_stab.
+            ! The eddy-depth weights (c_diff_depth) apply to the EKE part only: diff_stab is numerical, not eddy
+            ! mixing, and acts over the full diffused column (dplx_dif0); weighting it too removed the damping
+            ! above ~6 km in the tropics (diff_depth_min) and let a 30-day warm-pool oscillation grow.
             dpl_x = dplx_dif(i,j,k)
-            fdxdse(i,j) = fdxdse(i,j) + diffx(i,j)*dy*dpl_x*(tp_i1jk-tp_ijk)/dxt(j) ! m2/s * K * kg/m2 = kg/s * K
-            fdxwtr(i,j) = fdxwtr(i,j) + diffx(i,j)*dy*dpl_x*(q3_i1jk-q3_ijk)/dxt(j) 
-            fdxdst(i,j) = fdxdst(i,j) + diffx(i,j)*dy*dpl_x*(d3_i1jk-d3_ijk)/dxt(j)
-            fdxco2(i,j) = fdxco2(i,j) + diffx(i,j)*dy*dpl_x*(c3_i1j-c3_ij)/dxt(j)
+            kx = diffx(i,j)*dpl_x+diff_stab*dplx_dif0(i,j,k)   ! m2/s * kg/m2
+            fdxdse(i,j) = fdxdse(i,j) + kx*dy*(tp_i1jk-tp_ijk)/dxt(j) ! m2/s * K * kg/m2 = kg/s * K
+            ! water vapour, dust and CO2: their own EKE diffusivity (c_diff_wtr; moisture mixes along isentropes like a passive tracer)
+            kx = diffx_wtr(i,j)*dpl_x+diff_stab*dplx_dif0(i,j,k)
+            fdxwtr(i,j) = fdxwtr(i,j) + kx*dy*(q3_i1jk-q3_ijk)/dxt(j)
+            fdxdst(i,j) = fdxdst(i,j) + kx*dy*(d3_i1jk-d3_ijk)/dxt(j)
+            fdxco2(i,j) = fdxco2(i,j) + kx*dy*(c3_i1j-c3_ij)/dxt(j)
 
             !-----------------------------------
             ! meridional diffusive fluxes
             dpl_y = dply_dif(i,j,k)
             fdydse(i,j) = fdydse(i,j) + diffy(i,j)*dxu(j)*dpl_y*(tp_ijk-tp_ij1k)/dy
-            fdywtr(i,j) = fdywtr(i,j) + diffy(i,j)*dxu(j)*dpl_y*(q3_ijk-q3_ij1k)/dy
-            fdydst(i,j) = fdydst(i,j) + diffy(i,j)*dxu(j)*dpl_y*(d3_ijk-d3_ij1k)/dy
-            fdyco2(i,j) = fdyco2(i,j) + diffy(i,j)*dxu(j)*dpl_y*(c3_ij-c3_ij1)/dy
+            fdywtr(i,j) = fdywtr(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*(q3_ijk-q3_ij1k)/dy
+            fdydst(i,j) = fdydst(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*(d3_ijk-d3_ij1k)/dy
+            fdyco2(i,j) = fdyco2(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*(c3_ij-c3_ij1)/dy
+
+            !-----------------------------------
+            ! sloping eddy mixing: baroclinic eddies exchange parcels along a slope c_diff_slope times
+            ! the isentropic slope s = -(dtheta/dy)/(dtheta/dz) (about half of it, Eady wedge), so the
+            ! layer flux is -K*(dX/dy + c_diff_slope*s*dX/dz) instead of -K*dX/dy along the pressure
+            ! surface. It reduces the heat flux (dDSE/dz > 0) and enhances the moisture flux (dq/dz < 0)
+            ! (ERA5: analysis/era5_eke/kdse_conversion_physics.jl). Meridional (here) and zonal (below)
+            ! fluxes of the layered tracers, EKE part of the diffusivity only (not diff_stab); CO2 is
+            ! uniform in the column. The vertical eddy flux of the rotated tensor redistributes within
+            ! the column only and is not needed for the column budget.
+            ! Vertical derivatives: centred between the layers below and above, mean of the two
+            ! columns of the face; one-sided where the layer below is under the face surface.
+            if (c_diff_slope.gt.0._wp .and. dpl_y.gt.0._wp .and. j.gt.1) then
+              kup = min(k+1,km)   ! k = km only if p_top_diff lies in the top layer
+              klo = k
+              if (k.gt.1) then
+                if (dply_dif(i,j,k-1).gt.0._wp) klo = k-1
+              endif
+              if (kup.eq.klo) klo = k-1
+              dzf = 0.25_wp*(z3l(i,j,kup)+z3l(i,j,kup+1)+z3l(i,jmi,kup)+z3l(i,jmi,kup+1) &
+                            -z3l(i,j,klo)-z3l(i,j,klo+1)-z3l(i,jmi,klo)-z3l(i,jmi,klo+1))
+              thz = 0.5_wp*(t3(i,j,kup)*pfac(kup)+t3(i,jmi,kup)*pfac(kup) &
+                           -t3(i,j,klo)*pfac(klo)-t3(i,jmi,klo)*pfac(klo))/dzf
+              if (thz.gt.thz_min) then
+                thy = (t3(i,j,k)-t3(i,jmi,k))*pfac(k)/dy
+                sl = max(-diff_slope_max, min(diff_slope_max, -c_diff_slope*thy/thz))
+                ! dX/dz of the face, times the mixing slope; same sign convention as the gradient term
+                fdydse(i,j) = fdydse(i,j) + diffy(i,j)*dxu(j)*dpl_y*sl &
+                  *0.5_wp*(tp(i,j,kup)+tp(i,jmi,kup)-tp(i,j,klo)-tp(i,jmi,klo))/dzf
+                fdywtr(i,j) = fdywtr(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*sl &
+                  *0.5_wp*(q3(i,j,kup)+q3(i,jmi,kup)-q3(i,j,klo)-q3(i,jmi,klo))/dzf
+                fdydst(i,j) = fdydst(i,j) + diffy_wtr(i,j)*dxu(j)*dpl_y*sl &
+                  *0.5_wp*(d3(i,j,kup)+d3(i,jmi,kup)-d3(i,j,klo)-d3(i,jmi,klo))/dzf
+              endif
+            endif
+
+            ! zonal sloping-mixing term on face i (between imi and i, flux positive eastward):
+            ! F = -K*(dX/dx + c_diff_slope*s_x*dX/dz), s_x = -(dtheta/dx)/(dtheta/dz). Zonal isentropic
+            ! slopes are largest across winter coasts (warm ocean - cold continent). ERA5 local test
+            ! (analysis/era5_eke/kslope_zonal_local_era5.jl): no change in zonal flux-gradient skill, but
+            ! the zonal moisture/heat amplitude ratio becomes ~0.7-0.85 as in the meridional direction,
+            ! so the same two diffusivities (c_diff_dse, c_diff_wtr) hold in both directions.
+            if (c_diff_slope.gt.0._wp .and. dpl_x.gt.0._wp) then
+              kup = min(k+1,km)
+              klo = k
+              if (k.gt.1) then
+                if (dplx_dif(i,j,k-1).gt.0._wp) klo = k-1
+              endif
+              if (kup.eq.klo) klo = k-1
+              dzf = 0.25_wp*(z3l(i,j,kup)+z3l(i,j,kup+1)+z3l(imi,j,kup)+z3l(imi,j,kup+1) &
+                            -z3l(i,j,klo)-z3l(i,j,klo+1)-z3l(imi,j,klo)-z3l(imi,j,klo+1))
+              thz = 0.5_wp*(t3(i,j,kup)*pfac(kup)+t3(imi,j,kup)*pfac(kup) &
+                           -t3(i,j,klo)*pfac(klo)-t3(imi,j,klo)*pfac(klo))/dzf
+              if (thz.gt.thz_min) then
+                thx = (t3(i,j,k)-t3(imi,j,k))*pfac(k)/dxt(j)
+                sl = max(-diff_slope_max, min(diff_slope_max, -c_diff_slope*thx/thz))
+                fdxdse(i,j) = fdxdse(i,j) - diffx(i,j)*dy*dpl_x*sl &
+                  *0.5_wp*(tp(i,j,kup)+tp(imi,j,kup)-tp(i,j,klo)-tp(imi,j,klo))/dzf
+                fdxwtr(i,j) = fdxwtr(i,j) - diffx_wtr(i,j)*dy*dpl_x*sl &
+                  *0.5_wp*(q3(i,j,kup)+q3(imi,j,kup)-q3(i,j,klo)-q3(imi,j,klo))/dzf
+                fdxdst(i,j) = fdxdst(i,j) - diffx_wtr(i,j)*dy*dpl_x*sl &
+                  *0.5_wp*(d3(i,j,kup)+d3(imi,j,kup)-d3(i,j,klo)-d3(imi,j,klo))/dzf
+              endif
+            endif
 
           endif
 
         enddo
 
       enddo
-
-      ! no-flux condition at the poles
-      if (j.eq.jm) then
-        faydse(:,jmc) = 0._wp              
-        faydse_psi(:,jmc) = 0._wp
-        faydse_psi_topo(:,jmc) = 0._wp
-        faywtr(:,jmc) = 0._wp          
-        faydst(:,jmc) = 0._wp          
-        fayco2(:,jmc) = 0._wp          
-        fdydse(:,jmc) = 0._wp              
-        fdywtr(:,jmc) = 0._wp        
-        fdydst(:,jmc) = 0._wp 
-        fdyco2(:,jmc) = 0._wp 
-      endif
-
-      ! Cycling
-      faxdse(imc,j) = faxdse(1,j)              
-      faxdse_psi(imc,j) = faxdse_psi(1,j)
-      faxdse_psi_topo(imc,j) = faxdse_psi_topo(1,j)
-      faxwtr(imc,j) = faxwtr(1,j)          
-      faxdst(imc,j) = faxdst(1,j)          
-      faxco2(imc,j) = faxco2(1,j)          
-      fdxdse(imc,j) = fdxdse(1,j)              
-      fdxwtr(imc,j) = fdxwtr(1,j)        
-      fdxdst(imc,j) = fdxdst(1,j)        
-      fdxco2(imc,j) = fdxco2(1,j)        
-
     enddo
     !$omp end parallel do
+
+    ! no-flux condition at the poles
+    faydse(:,jmc) = 0._wp              
+    faydse_psi(:,jmc) = 0._wp
+    faydse_psi_topo(:,jmc) = 0._wp
+    faywtr(:,jmc) = 0._wp          
+    faydst(:,jmc) = 0._wp          
+    fayco2(:,jmc) = 0._wp          
+    fdydse(:,jmc) = 0._wp              
+    fdywtr(:,jmc) = 0._wp        
+    fdydst(:,jmc) = 0._wp 
+    fdyco2(:,jmc) = 0._wp 
+
+    ! Cycling
+    faxdse(imc,:) = faxdse(1,:)              
+    faxdse_psi(imc,:) = faxdse_psi(1,:)
+    faxdse_psi_topo(imc,:) = faxdse_psi_topo(1,:)
+    faxwtr(imc,:) = faxwtr(1,:)          
+    faxdst(imc,:) = faxdst(1,:)          
+    faxco2(imc,:) = faxco2(1,:)          
+    fdxdse(imc,:) = fdxdse(1,:)              
+    fdxwtr(imc,:) = fdxwtr(1,:)        
+    fdxdst(imc,:) = fdxdst(1,:)        
+    fdxco2(imc,:) = fdxco2(1,:)        
 
 
     !-----------------------------------
     ! fluxes convergency
     !-----------------------------------
 
-    !$omp parallel do collapse(2) private(i,j,k,fdivdse,fdivwtr,fdivdst,fdivco2,mc_psi,mc_psi_topo)
+    !$omp parallel do collapse(2) private(i,j,k,mc_psi,mc_psi_topo)
     do j=1,jm
       do i=1,im
 
-        ! Diffusive flux divergence, only added if l_diff_impl==false
-        if (l_diff_impl) then
-          fdivdse = 0._wp
-          fdivwtr = 0._wp
-          fdivdst = 0._wp
-          fdivco2 = 0._wp
-        else
-          fdivdse = fdxdse(i,j)-fdxdse(i+1,j) + fdydse(i,j+1)-fdydse(i,j)
-          fdivwtr = fdxwtr(i,j)-fdxwtr(i+1,j) + fdywtr(i,j+1)-fdywtr(i,j)
-          fdivdst = fdxdst(i,j)-fdxdst(i+1,j) + fdydst(i,j+1)-fdydst(i,j)
-          fdivco2 = fdxco2(i,j)-fdxco2(i+1,j) + fdyco2(i,j+1)-fdyco2(i,j)
-        endif
-
         !-----------------------------------
-        ! dry static energy (advection [+ explicit diffusion])
+        ! dry static energy (advection only; the diffusion is applied implicitly by diffuse_impl)
         convdse(i,j)= &
                        (faxdse(i,j)  -faxdse(i+1,j) &
-                       +faydse(i,j+1)-faydse(i,j) &
-                       +fdivdse) &
+                       +faydse(i,j+1)-faydse(i,j)) &
                        /sqr(i,j) * cp  ! K * kg/s / m2 * J/kg/K = J/m2/s = W/m2
 
         ! The part of it carried by each half of the column mass correction.
@@ -443,26 +548,23 @@ contains
                        /sqr(i,j) * cp
 
         !-----------------------------------
-        ! water (advection [+ explicit diffusion])
+        ! water (advection only)
         convwtr_adv(i,j)= (faxwtr(i,j)  -faxwtr(i+1,j) &
                           +faywtr(i,j+1)-faywtr(i,j)) &
                           /sqr(i,j)       ! kg/kg * kg/s / m2 = kg/m2/s
-        convwtr_dif(i,j)= fdivwtr/sqr(i,j)
 
         !-----------------------------------
-        ! dust (advection [+ explicit diffusion])
+        ! dust (advection only)
         convdst(i,j)= &
                        (faxdst(i,j)  -faxdst(i+1,j) &
-                       +faydst(i,j+1)-faydst(i,j) &
-                       +fdivdst) &
+                       +faydst(i,j+1)-faydst(i,j)) &
                        /sqr(i,j)
 
         !-----------------------------------
-        ! carbon (advection [+ explicit diffusion])
+        ! carbon (advection only)
         convco2(i,j)= &
                        (faxco2(i,j)  -faxco2(i+1,j) &
-                       +fayco2(i,j+1)-fayco2(i,j) &
-                       +fdivco2) &
+                       +fayco2(i,j+1)-fayco2(i,j)) &
                        /sqr(i,j)        ! kgCO2/s/m2
 
       enddo

@@ -31,6 +31,7 @@ module hydrology_mod
   use control, only : check_water
   use lnd_grid, only : nsurf, npft, nveg, nsoil, i_ice, i_lake, is_veg, is_ice, is_lake
   use lnd_grid, only : flag_veg, flag_pft, flag_tree
+  use lnd_grid, only : nl, dz, dz_l
   use lnd_params, only : dt, rdt
   use lnd_params, only : snow_par, hydro_par
   use wiso_params, only : l_wiso, nwiso, i_o18, Rstd
@@ -178,9 +179,9 @@ contains
 
           ! update canopy snow
           if( t_skin(n) .lt. T0 ) then
-            tau_s = 10._wp*hydro_par%tau_s
+            tau_s = hydro_par%tau_s_dry
           else
-            tau_s = 1._wp*hydro_par%tau_s
+            tau_s = hydro_par%tau_s_wet
           endif
           s_can(n) = (fac_i_s*snow(n) + s_can(n)*rdt) / (1._wp*rdt + fac_e_s/s_can_max + 1._wp/tau_s)
           if( s_can(n) .lt. 1.e-20_wp ) s_can(n) = 0._wp
@@ -289,7 +290,7 @@ contains
   !   Subroutine :  s u r f a c e _ h y d r o l o g y
   !   Purpose    :  surface hydrology
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine surface_hydrology(frac_surf,mask_snow,evap_surface,rain_ground,snow_ground,snowmelt,icemelt,icesub,et, &
+  subroutine surface_hydrology(frac_surf,mask_snow,f_sub_soil,evap_surface,rain_ground,snow_ground,snowmelt,icemelt,icesub,et, &
                               k_sat,cap_soil,cap_lake, &
                               cti_mean, cti_cdf, &
                               w_snow_old,w_snow,w_snow_max,w_w,w_i,w_table_cum,f_wet_cum,t_soil,t_lake, &
@@ -302,11 +303,12 @@ contains
     implicit none
 
     integer, dimension(:), intent(inout) :: mask_snow
+    real(wp), intent(in) :: f_sub_soil   ! share of the soil-surface evaporation sublimated from a thin snow pack (mask_snow=0)
     real(wp), dimension(:), intent(inout) :: evap_surface
     real(wp), dimension(:), intent(in) :: frac_surf, snow_ground
     real(wp), dimension(:), intent(inout) :: rain_ground
     real(wp), dimension(:), intent(in) :: k_sat
-    real(wp), intent(in) :: cap_soil, cap_lake
+    real(wp), intent(in) :: cap_soil, cap_lake   ! J/m3/K, volumetric heat capacity of the top soil/lake layer
     real(wp), intent(in) :: cti_mean, cti_cdf(:)
     real(wp), dimension(:), intent(inout) :: w_snow_old, w_snow, w_snow_max, snowmelt, icemelt, icesub, et
     real(wp), intent(inout) :: w_table_cum, f_wet_cum
@@ -329,10 +331,10 @@ contains
     real(wp), dimension(:,:), intent(out)   :: calving_iso, runoff_sur_iso
     real(wp), dimension(:),   intent(out)   :: infiltration_iso
 
-    integer :: n, iso
+    integer :: n, k, iso
     real(wp) :: f_sat, rain_g, snow_g, H, H_m, H_star, wsnowold_m
     real(wp) :: f_ice_grd, f_veg, f_lake
-    real(wp) :: infiltration_max, f_run_sur, q_liq, sublimation, evaporation, dws
+    real(wp) :: infiltration_max, f_run_sur, q_liq, sublimation, evaporation, dws, dwk
     real(wp) :: w_snow_pre, subl_max, subl_excess
     real(wp) :: snow_g_iso(nwiso), rain_g_iso(nwiso), sublimation_iso(nwiso), evaporation_iso(nwiso)
     real(wp) :: q_liq_iso(nwiso), ratio_snow(nwiso), wsnowold_iso(nwiso), dws_iso(nwiso)
@@ -377,6 +379,18 @@ contains
             endif
           endif
         enddo
+      else
+        do n=1,nveg
+          ! sublimation from a thin snow pack, the rest of the surface evaporation is taken from the top soil layer in soil_hydro
+          if (frac_surf(n).gt.0._wp) then
+            sublimation = sublimation + f_sub_soil*evap_surface(n)*frac_surf(n)/f_veg  ! kg/m2/s
+            if (l_wiso) then
+              do iso=1,nwiso
+                sublimation_iso(iso) = sublimation_iso(iso) + f_sub_soil*evap_surface_iso(n,iso)*frac_surf(n)/f_veg
+              enddo
+            endif
+          endif
+        enddo
       endif
 
       ! mean snow on the ground over vegetated part
@@ -404,14 +418,14 @@ contains
       ! if snowmass below critical snow mass for explicit snow layer, use possible first soil layer excess energy to melt snow
       ! and update snowmelt
       if (w_snow(is_veg).gt.0._wp .and. w_snow(is_veg).lt.snow_par%w_snow_crit .and. t_soil(1).gt.T0) then
-        H = cap_soil*rdt*(t_soil(1) - T0)    ! W/m2, energy available to melt snow
+        H = cap_soil*dz(1)*rdt*(t_soil(1) - T0)    ! W/m2, energy available to melt snow
         wsnowold_m = w_snow(is_veg)
         if (l_wiso) wsnowold_iso = w_snow_iso(is_veg,:)
         H_m = H*dt/Lf ! kg/m2, snow that can be melted
         ! update w_snow
         w_snow(is_veg) = max( 0._wp, w_snow(is_veg)-H_m )  ! kg/m2
         H_star = H - Lf*rdt * (wsnowold_m - w_snow(is_veg)) ! heat not used to melt snow
-        t_soil(1) = T0 + dt/cap_soil * H_star
+        t_soil(1) = T0 + dt/(cap_soil*dz(1)) * H_star
         ! update snowmelt
         snowmelt(is_veg) = snowmelt(is_veg) + (wsnowold_m - w_snow(is_veg)) * rdt  ! kg/m2/s
         if (l_wiso .and. wsnowold_m.gt.0._wp) then
@@ -425,47 +439,34 @@ contains
         endif
       endif
 
-      ! if w_snow negative, reset to 0 and remove required ice from the top soil layer (sublimation)
+      ! if w_snow negative, reset to 0 and remove the missing water from the soil (sublimation):
+      ! ice first, then liquid water, layer by layer from the top until the deficit is covered
       if( w_snow(is_veg) .lt. 0._wp ) then
-        ! if not enough ice and water in first layer, remove also ice from second layer
-        if(-w_snow(is_veg) .gt. (w_i(1)+w_w(1))) then
-          if (check_water) print *,'WARNING: not enough ice or water to sublimate in top layer!', w_snow(is_veg),w_i(1),w_w(1)
-          dws = -(w_snow(is_veg)+w_i(1)+w_w(1))
-          if (l_wiso) then
+        dws = -w_snow(is_veg)   ! kg/m2, still to be removed
+        do k=1,nl
+          if (dws.le.0._wp) exit
+          ! ice
+          dwk = min(w_i(k),dws)
+          if (l_wiso .and. w_i(k).gt.0._wp) then
             do iso=1,nwiso
-              if (w_i(2).gt.0._wp) then
-                w_i_iso(2,iso) = w_i_iso(2,iso) - (w_i_iso(2,iso)/w_i(2)) * min(w_i(2),dws)
-              endif
-              w_i_iso(1,iso) = 0._wp
-              w_w_iso(1,iso) = 0._wp
+              w_i_iso(k,iso) = w_i_iso(k,iso) - (w_i_iso(k,iso)/w_i(k)) * dwk
             enddo
           endif
-          w_i(2) = w_i(2) - min(w_i(2),dws)
-          w_i(1) = 0._wp
-          w_w(1) = 0._wp
-          ! if not enough ice in first layer, remove liquid water instead to keep water balance
-        elseif(-w_snow(is_veg) .gt. w_i(1)) then
-          if (check_water) print *,'WARNING: not enough ice to sublimate in top layer, sublimate also liquid water!', w_snow(is_veg),w_i(1)
-          dws = -(w_snow(is_veg)+w_i(1))
-          if (l_wiso) then
+          w_i(k) = w_i(k) - dwk
+          dws = dws - dwk
+          ! liquid water
+          dwk = min(w_w(k),dws)
+          if (l_wiso .and. w_w(k).gt.0._wp) then
             do iso=1,nwiso
-              if (w_w(1).gt.0._wp) then
-                w_w_iso(1,iso) = w_w_iso(1,iso) - (w_w_iso(1,iso)/w_w(1)) * min(w_w(1),dws)
-              endif
-              w_i_iso(1,iso) = 0._wp
+              w_w_iso(k,iso) = w_w_iso(k,iso) - (w_w_iso(k,iso)/w_w(k)) * dwk
             enddo
           endif
-          w_w(1) = w_w(1) - min(w_w(1),dws)
-          w_i(1) = 0._wp
-        else
-          ! enough ice to sublimate in top layer
-          if (l_wiso .and. w_i(1).gt.0._wp) then
-            do iso=1,nwiso
-              w_i_iso(1,iso) = w_i_iso(1,iso) + (w_i_iso(1,iso)/w_i(1)) * w_snow(is_veg)
-            enddo
-          endif
-          w_i(1) = w_i(1) + w_snow(is_veg)
-        endif
+          w_w(k) = w_w(k) - dwk
+          dws = dws - dwk
+          if (k.eq.1 .and. dws.gt.0._wp .and. check_water) &
+            print *,'WARNING: not enough ice or water to sublimate in top layer!', w_snow(is_veg),dws
+        enddo
+        if (dws.gt.0._wp) print *,'WARNING: soil column too dry to cover the sublimation deficit, water not conserved',dws
         w_snow(is_veg) = 0._wp
         if (l_wiso) w_snow_iso(is_veg,:) = 0._wp
       endif
@@ -716,14 +717,14 @@ contains
       ! if snowmass below critical snow mass for explicit snow layer, use possible first lake layer excess energy to melt snow
       ! and update snowmelt
       if (w_snow(is_lake).gt.0._wp .and. w_snow(is_lake).lt.snow_par%w_snow_crit .and. t_lake(1).gt.T0) then
-        H = cap_lake*rdt*(t_lake(1) - T0)    ! W/m2, energy available to melt snow
+        H = cap_lake*dz_l(1)*rdt*(t_lake(1) - T0)    ! W/m2, energy available to melt snow
         wsnowold_m = w_snow(is_lake)
         if (l_wiso) wsnowold_iso = w_snow_iso(is_lake,:)
         H_m = H*dt/Lf ! kg/m2, snow that can be melted
         ! update w_snow
         w_snow(is_lake) = max( 0._wp, w_snow(is_lake)-H_m )  ! kg/m2
         H_star = H - Lf*rdt * (wsnowold_m - w_snow(is_lake)) ! heat not used to melt snow
-        t_lake(1) = T0 + dt/cap_lake * H_star
+        t_lake(1) = T0 + dt/(cap_lake*dz_l(1)) * H_star
         ! update snowmelt
         snowmelt(is_lake) = snowmelt(is_lake) + (wsnowold_m - w_snow(is_lake)) * rdt  ! kg/m2/s
         if (l_wiso .and. wsnowold_m.gt.0._wp) then

@@ -30,6 +30,9 @@ module timer
   use control, only : flag_atm, flag_ocn, flag_lnd, flag_sic, flag_ice, flag_smb, flag_bmb, flag_bgc, flag_geo, ifake_geo
   use control, only : l_spinup_cc, nyears_spinup_bgc, year_start_offline, nyear_avg_offline
   use control, only : i_write_restart, n_year_write_restart, years_write_restart
+  use control, only : atm_restart, smb_restart
+  use control, only : l_walltime_restart, walltime_margin
+  use, intrinsic :: iso_c_binding, only : c_long, c_ptr, c_null_ptr
 
   implicit none
 
@@ -87,6 +90,21 @@ module timer
   integer, parameter :: nyear_feedback_avg = 30
   logical :: time_spinup_cc_1, time_spinup_cc_2, time_call_daily_input_save, time_use_daily_input_save
   logical :: time_write_restart
+
+  ! wall-time limited restart (SLURM jobs)
+  logical :: l_walltime_active = .false.  !! true if the job end time is known and the check is switched on
+  real(dp) :: walltime_left_ini           !! wall time left at timer_init [s]
+  real(dp) :: walltime_year_max = 0._dp   !! longest wall time taken by a model year so far [s]
+  integer(8) :: clock_ini, clock_year, clock_rate
+  integer :: walltime_period = 1          !! restart-safe year period (lcm of multi-year call frequencies)
+
+  interface
+    function c_time(t) bind(C, name='time')
+      import :: c_long, c_ptr
+      integer(c_long) :: c_time
+      type(c_ptr), value :: t
+    end function c_time
+  end interface
 
   integer :: year_out_start
   integer :: y_out_ts, y_out_ts_geo, y_out_ts_clim, y_out_ts_smb, ny_out_ts, ny_out_ts_geo, &
@@ -245,6 +263,9 @@ contains
     mon = 0
     year = 0
 
+    ! wall-time limit of the SLURM job
+    call walltime_init
+
 !   write(6,'(a)') "---------------------------------------------"
 !   write(6,'(a)') "From subroutine timer_init"
 !   write(6,*) n_accel
@@ -306,8 +327,10 @@ contains
       time_spinup_cc_2 = .false. 
     endif
 
-    year_call_accel = (mod(year,n_accel) .eq. 0).or.(year.eq.1)
-    year_call_smb   = (mod(year,n_year_smb).eq.0).or.(year.eq.1)
+    ! components with a multi-year call frequency are called every n years; on a cold start also in
+    ! year 1, to create the state they hand on (a restart holds that state already)
+    year_call_accel = (mod(year,n_accel) .eq. 0).or.(year.eq.1 .and. .not.atm_restart)
+    year_call_smb   = (mod(year,n_year_smb).eq.0).or.(year.eq.1 .and. .not.smb_restart)
 
     if (flag_atm .and. year_call_accel) then
       time_call_atm = (mod(step,step_atm) .eq. 1) .or. (step_atm.eq.1)
@@ -316,7 +339,7 @@ contains
       time_eod_atm = (mod((soy-1)/step_atm, nstep_day_atm) .eq. nstep_day_atm-1) 
       time_eom_atm = (mod(doy,nday_mon) .eq. 0) .and. time_eod_atm
       time_eoy_atm = (mod(doy,nday_year) .eq. 0) .and. time_eod_atm
-      time_out_atm = (mod(year,nyout_atm) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_atm = (mod(year,nyout_atm).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
       time_feedback_save     = year.eq.nyears/2  ! save fields
       time_feedback_analysis = year.eq.nyears    ! do feedback analysis
       ! windows over which the global mean temperature of the two climate states is averaged
@@ -345,7 +368,7 @@ contains
       time_eod_ocn = (mod((soy-1)/step_ocn, nstep_day_ocn) .eq. nstep_day_ocn-1) 
       time_eom_ocn = (mod(doy,nday_mon) .eq. 0) .and. time_eod_ocn
       time_eoy_ocn = (mod(doy,nday_year) .eq. 0) .and. time_eod_ocn
-      time_out_ocn = (mod(year,nyout_ocn) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_ocn = (mod(year,nyout_ocn).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_ocn =.false. 
       time_soy_ocn = .false.
@@ -363,7 +386,7 @@ contains
       time_eod_bgc = (mod((soy-1)/step_bgc, nstep_day_bgc) .eq. nstep_day_bgc-1) 
       time_eom_bgc = (mod(doy,nday_mon) .eq. 0) .and. time_eod_bgc
       time_eoy_bgc = (mod(doy,nday_year) .eq. 0) .and. time_eod_bgc
-      time_out_bgc = (mod(year,nyout_bgc) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_bgc = (mod(year,nyout_bgc).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_bgc =.false. 
       time_soy_bgc = .false.
@@ -381,7 +404,7 @@ contains
       time_eod_lnd = (mod((soy-1)/step_lnd, nstep_day_lnd) .eq. nstep_day_lnd-1) 
       time_eom_lnd = (mod(doy,nday_mon) .eq. 0) .and. time_eod_lnd
       time_eoy_lnd = (mod(doy,nday_year) .eq. 0) .and. time_eod_lnd
-      time_out_lnd = (mod(year,nyout_lnd) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_lnd = (mod(year,nyout_lnd).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_lnd =.false. 
       time_soy_lnd = .false.
@@ -399,7 +422,7 @@ contains
       time_eod_sic = (mod((soy-1)/step_sic, nstep_day_sic) .eq. nstep_day_sic-1) 
       time_eom_sic = (mod(doy,nday_mon) .eq. 0) .and. time_eod_sic
       time_eoy_sic = (mod(doy,nday_year) .eq. 0) .and. time_eod_sic
-      time_out_sic = (mod(year,nyout_sic) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_sic = (mod(year,nyout_sic).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_sic =.false. 
       time_soy_sic = .false.
@@ -417,7 +440,7 @@ contains
       time_eod_smb = (mod((soy-1)/step_smb, nstep_day_smb) .eq. nstep_day_smb-1) 
       time_eom_smb = (mod(doy,nday_mon) .eq. 0) .and. time_eod_smb
       time_eoy_smb = (mod(doy,nday_year) .eq. 0) .and. time_eod_smb
-      time_out_smb = (mod(year,nyout_smb) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_smb = (mod(year,nyout_smb).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_smb =.false. 
       time_soy_smb = .false.
@@ -435,7 +458,7 @@ contains
       time_eod_bmb = (mod((soy-1)/step_bmb, nstep_day_bmb) .eq. nstep_day_bmb-1) 
       time_eom_bmb = (mod(soy,(nstep_mon_bmb-1)*step_bmb+1) .eq. 0) .or. (nstep_mon_bmb.eq.1)
       time_eoy_bmb = (mod(soy,(nstep_year_bmb-1)*step_bmb+1) .eq. 0) 
-      time_out_bmb = (mod(year,nyout_bmb) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_bmb = (mod(year,nyout_bmb).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_bmb =.false. 
       time_soy_bmb = .false.
@@ -446,7 +469,7 @@ contains
     
     if (flag_ice) then
       time_call_ice = (mod(step+nstep_day-1,step_ice) .eq. 0)
-      time_out_ice = (mod(year,nyout_ice) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_ice = (mod(year,nyout_ice).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_ice =.false. 
       time_out_ice = .false.
@@ -454,7 +477,7 @@ contains
 
     if (flag_geo .or. ifake_geo.eq.1) then
       time_call_geo = soy.eq.1 .and. mod(year,n_year_geo).eq.0
-      time_out_geo = (mod(year,nyout_geo) .eq. 0) .and. year_now.ge.year_out_start
+      time_out_geo = (mod(year,nyout_geo).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
     else
       time_call_geo =.false. 
       time_out_geo = .false.
@@ -481,8 +504,8 @@ contains
       time_eoy = .false.
     end if
 
-    ! time flags for writing output
-    time_out_cmn = (mod(year,nyout_cmn) .eq. 0) .and. year_now.ge.year_out_start
+    ! time flags for writing output (2D output is always written in the last simulation year)
+    time_out_cmn = (mod(year,nyout_cmn).eq.0 .or. year.eq.nyears) .and. year_now.ge.year_out_start
 
     ! control for time series output for geo
     if (time_soy) then
@@ -542,17 +565,7 @@ contains
     endif
 
     ! control of writing of restart files
-    time_write_restart = .false.
-    if (i_write_restart.eq.0) then
-      ! end of simulation only
-      time_write_restart = (mod(soy,nstep_year).eq.0) .and. year.eq.nyears
-    else if (i_write_restart.eq.1) then
-      ! regular with frequency n_year_write_restart
-      time_write_restart = (mod(soy,nstep_year).eq.0) .and. (mod(year,n_year_write_restart).eq.0 .or. year.eq.nyears)
-    else if (i_write_restart.eq.2) then
-      ! at specified times
-      time_write_restart = (mod(soy,nstep_year).eq.0) .and. any(years_write_restart==year_now)
-    endif
+    time_write_restart = (mod(soy,nstep_year).eq.0) .and. is_restart_year(year)
 
 !    print *
 !    write(6,'(4(a,i6))') "step = ", step, ", year = ", year, ", year_clim = ", year_clim, &
@@ -573,6 +586,164 @@ contains
    return
 
   end subroutine timer_update
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  !   Function   :  i s _ r e s t a r t _ y e a r
+  !   Purpose    :  true if restart files are written at the end of (run) year y
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  logical function is_restart_year(y)
+
+    implicit none
+
+    integer, intent(in) :: y
+
+    if (i_write_restart.eq.0) then
+      ! end of simulation only
+      is_restart_year = y.eq.nyears
+    else if (i_write_restart.eq.1) then
+      ! regular with frequency n_year_write_restart
+      is_restart_year = mod(y,n_year_write_restart).eq.0 .or. y.eq.nyears
+    else if (i_write_restart.eq.2) then
+      ! at specified times
+      is_restart_year = any(years_write_restart==year_ini+y)
+    else
+      is_restart_year = .false.
+    endif
+
+  end function is_restart_year
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  !   Subroutine :  t i m e r _ c h e c k _ r e s t a r t _ y e a r s
+  !   Purpose    :  warn if restart files are written at years from which a restart cannot
+  !                 reproduce the continuous run, because a multi-year call frequency
+  !                 (n_year_smb, n_year_geo, n_accel, ...) is counted from the start of each run
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine timer_check_restart_years(periods)
+
+    implicit none
+
+    integer, intent(in) :: periods(:)   !! active multi-year periods [years]
+
+    integer :: y, k, n_bad, y_bad
+
+    ! a wall-time restart is only written at years that are a multiple of every period
+    walltime_period = 1
+    do k=1,size(periods)
+      walltime_period = lcm(walltime_period,max(1,periods(k)))
+    enddo
+    call system_clock(clock_year)
+
+    n_bad = 0
+    y_bad = 0
+    do y=1,nyears
+      if (is_restart_year(y)) then
+        do k=1,size(periods)
+          if (periods(k).gt.1 .and. mod(y,periods(k)).ne.0) then
+            n_bad = n_bad + 1
+            if (y_bad.eq.0) y_bad = y
+            exit
+          endif
+        enddo
+      endif
+    enddo
+    if (n_bad.gt.0) then
+      print *
+      print *,'WARNING: ',n_bad,' restart file sets (the first after run year ',y_bad,') are written at years'
+      print *,'         that are not a multiple of every multi-year call frequency ',pack(periods,periods.gt.1)
+      print *,'         (n_year_smb, n_year_geo, n_accel, ...). Restarts from them run, but do not reproduce'
+      print *,'         the continuous run exactly.'
+      print *
+    endif
+
+  end subroutine timer_check_restart_years
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  !   Subroutine :  w a l l t i m e _ i n i t
+  !   Purpose    :  read the end time of the SLURM job from SLURM_JOB_END_TIME
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine walltime_init
+
+    implicit none
+
+    character(len=32) :: str
+    integer :: stat, ios
+    integer(8) :: t_end
+
+    l_walltime_active = .false.
+    if (.not.l_walltime_restart) return
+
+    call get_environment_variable("SLURM_JOB_END_TIME", str, status=stat)
+    if (stat.ne.0 .or. len_trim(str).eq.0) then
+      print *,'timer: SLURM_JOB_END_TIME not set, no wall-time limited restart'
+      return
+    endif
+    read(str,*,iostat=ios) t_end
+    if (ios.ne.0) then
+      print *,'timer: could not parse SLURM_JOB_END_TIME=',trim(str),', no wall-time limited restart'
+      return
+    endif
+
+    call system_clock(clock_ini, clock_rate)
+    clock_year = clock_ini
+    walltime_left_ini = real(t_end - int(c_time(c_null_ptr),8), dp)
+    l_walltime_active = .true.
+    write(6,'(a,f10.1,a,f6.1,a)') ' timer: wall time left ', walltime_left_ini/60._dp, &
+      ' min, restart written and run stopped when less than ', walltime_margin, &
+      ' min + time for the next restart-safe years is left'
+
+  end subroutine walltime_init
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  !   Function   :  t i m e r _ w a l l t i m e _ s t o p
+  !   Purpose    :  called at the end of every model year; true if the run must
+  !                 write restart files and stop because the job time limit is near
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  logical function timer_walltime_stop()
+
+    implicit none
+
+    integer(8) :: clock_now
+    real(dp) :: t_left, t_need
+
+    timer_walltime_stop = .false.
+    if (.not.l_walltime_active) return
+
+    call system_clock(clock_now)
+    walltime_year_max = max(walltime_year_max, real(clock_now-clock_year,dp)/real(clock_rate,dp))
+    clock_year = clock_now
+
+    ! nothing to do at the last year (restart written anyway) or at years a restart cannot reproduce
+    if (year.ge.nyears .or. mod(year,walltime_period).ne.0) return
+
+    t_left = walltime_left_ini - real(clock_now-clock_ini,dp)/real(clock_rate,dp)
+    ! time needed to reach the next restart-safe year, plus margin for writing restart and shutdown
+    t_need = real(walltime_period,dp)*walltime_year_max + 60._dp*walltime_margin
+    if (t_left.lt.t_need) then
+      timer_walltime_stop = .true.
+      write(6,'(a,f8.1,a,f8.2,a)') ' timer: wall time left ',t_left/60._dp,' min, longest year ', &
+        walltime_year_max,' s: writing restart and stopping'
+    endif
+
+  end function timer_walltime_stop
+
+
+  integer function lcm(a,b)
+    implicit none
+    integer, intent(in) :: a, b
+    integer :: x, y, r
+    x = a
+    y = b
+    do while (y.ne.0)
+      r = mod(x,y)
+      x = y
+      y = r
+    enddo
+    lcm = (a/x)*b
+  end function lcm
 
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
   ! Subroutine :  m o n t h l y 2 d a i l y

@@ -438,7 +438,7 @@ contains
         - sum(litterfall14)*dt_c &
         + soil_resp14*dt_c &
         + c14_tdec*soil_c14_tot*dt_c
-      if( carbon14_bal_soil .gt. 1.d-20) then
+      if( abs(carbon14_bal_soil) .gt. 1.d-10) then
         print *,'soil carbon 14 balance',carbon14_bal_soil
         stop
       endif

@@ -135,6 +135,7 @@ contains
 
     real(wp) :: sol
     real(wp) :: year_orb
+    real(wp) :: fco2_ramp
 
 
     ! updates at start of new year
@@ -177,8 +178,16 @@ contains
       endif
       ! if feedback analysis
       if (l_feedbacks) then
-        if (year.le.nyears/2)   bnd%co2 = min(2._wp*co2_const, bnd%co2*(1._wp+dco2_dt/100._wp))
-        if (year.gt.nyears/2)   bnd%co2 = max(co2_const, bnd%co2*(1._wp-dco2_dt/100._wp)) 
+        ! exponential ramp-up/down between co2_const and 2*co2_const over nyears/10 years
+        fco2_ramp = 2._wp**(1._wp/real(max(1,nyears/10),wp))
+        if (ico2_rad.eq.1) then
+          ! radiatively-only: the ramp acts on the CO2 seen by radiation, land/ocean keep co2_const
+          if (year.le.nyears/2)   bnd%co2_rad = min(2._wp*co2_const, bnd%co2_rad*fco2_ramp)
+          if (year.gt.nyears/2)   bnd%co2_rad = max(co2_const, bnd%co2_rad/fco2_ramp)
+        else
+          if (year.le.nyears/2)   bnd%co2 = min(2._wp*co2_const, bnd%co2*fco2_ramp)
+          if (year.gt.nyears/2)   bnd%co2 = max(co2_const, bnd%co2/fco2_ramp)
+        endif
       endif
 
       ! update atmospheric CO2 concentration for radiation if required
@@ -224,7 +233,7 @@ contains
       endif
 
       ! update atmospheric O3 concentration if required
-      if( io3.eq.1) then
+      if( io3.ge.1) then
         call o3_update(io3, real(year_now,kind=wp), bnd%o3)     
       endif
 
@@ -376,6 +385,12 @@ contains
     elseif (ico2_rad.ge.3) then
       bnd%co2_rad = co2_rad_const
     endif
+    ! feedback analysis with ico2_rad==1: radiation follows the CO2 ramp starting from 280 ppm (as bnd%co2 in
+    ! the default protocol), land/ocean see constant co2_const (no CO2 physiological/fertilisation response)
+    if (l_feedbacks .and. ico2_rad.eq.1) then
+      bnd%co2     = co2_const
+      bnd%co2_rad = 280._wp
+    endif
 
     ! initialize atmospheric d13C
     if (id13c.eq.0) then
@@ -448,17 +463,22 @@ contains
     endif
 
     ! initialize atmospheric O3
-    bnd%o3_pl = (/1._wp,0.9_wp,0.8_wp,0.7_wp,0.6_wp,0.5_wp,0.4_wp,0.3_wp,0.2_wp,0.1_wp,0._wp/)  ! pressure levels for 3D O3 field
+    ! the pressure levels of the 3D O3 field are those of the input file (o3_pl from o3_init)
     if (io3.eq.0) then
+      allocate(bnd%o3_pl(2))
+      allocate(bnd%o3(ni,nj,2))
+      bnd%o3_pl = (/1._wp,0._wp/)
       bnd%o3(:,:,:) = o3_const
-    elseif (io3.eq.1) then
+    else
       ! read o3 file
-      call o3_init(io3, o3_file_const)
-      ! get initial o3 value
-      call o3_update(io3,real(year_ini,kind=wp),bnd%o3)
-    elseif (io3.eq.2) then
-      ! read o3 file
-      call o3_init(io3, o3_file_var)
+      if (io3.eq.1) then
+        call o3_init(io3, o3_file_const)
+      elseif (io3.eq.2) then
+        call o3_init(io3, o3_file_var)
+      endif
+      allocate(bnd%o3_pl(size(o3_pl)))
+      allocate(bnd%o3(ni,nj,size(o3_pl)))
+      bnd%o3_pl = o3_pl
       ! get initial o3 value
       call o3_update(io3,real(year_ini,kind=wp),bnd%o3)
     endif
@@ -580,8 +600,6 @@ contains
     allocate(bnd%daylength(nday_year,nj))
 
     allocate(bnd%so4(ni,nj))
-    allocate(bnd%o3_pl(11))
-    allocate(bnd%o3(ni,nj,11))
 
     allocate(bnd%f_crop(ni,nj))
     allocate(bnd%f_pasture(ni,nj))

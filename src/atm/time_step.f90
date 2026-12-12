@@ -29,8 +29,8 @@ module time_step_mod
   use precision, only : dp
   use constants, only : T0, Rd, fqsat, q_sat_w, q_sat_i
   use timer, only : sec_day, year, doy
-  use atm_params, only : tstep, hatm, ra, cle, cls, l_dust, l_diff_impl, rh_max_ocn, rh_max_lnd, tsl_gams_min_lnd, tsl_gams_min_ice, i_tsl, c_tsl_gam, c_tsl_gam_ice, hgams
-  use atm_params, only : z_q2, z_q2_ocn, p0
+  use atm_params, only : tstep, hatm, cle, cls, l_dust, rh_max_ocn, rh_max_lnd, gams_min
+  use atm_params, only : z_q2, z_q2_ocn, p0, hgams
   use control, only : check_water, check_energy
   use atm_grid, only : im, jm, nm, i_ocn, i_sic, i_ice, i_lnd, sqr, cheat
   use vesta_mod, only : t_prof, rh_prof
@@ -56,7 +56,7 @@ contains
       convco2, co2flx, &
       dtcol_prev, &
       tam, qam, dam, cam, prc, prcw, prcs, prc_conv, prc_over, &
-      q2, q2a, ram, r2, r2a, tsl, tsksl, t2, t2a, tskina, error)
+      q2, q2a, ram, r2, r2a, tsl, tlay, t2, t2a, tskina, error)
 
     implicit none
 
@@ -111,14 +111,16 @@ contains
     real(wp), intent(out  ) :: r2(:,:,:)
     real(wp), intent(out  ) :: r2a(:,:)
     real(wp), intent(out  ) :: tsl(:,:)
-    real(wp), intent(out  ) :: tsksl(:,:)
+    real(wp), intent(out  ) :: tlay(:,:)
     real(wp), intent(inout) :: t2(:,:,:)
     real(wp), intent(inout) :: t2a(:,:)
     real(wp), intent(out  ) :: tskina(:,:)
 
     logical, intent(inout) :: error
 
-    integer :: i, j, n
+    integer :: i, j, n, k
+    integer, parameter :: n_tsl_lay = 20                   !! layers for the sea level-500 hPa layer mean
+    real(wp), parameter :: z500 = hatm*log(2._wp)          !! m, height of the p0/2 (500 hPa) level
     real(wp) :: dwdt, q2sat, qsat, deba, dtdt, dddt, dcdt, frsnw, heff, rh, tam_zs
     real(wp) :: rr
     real(wp) :: ddtcol
@@ -129,7 +131,7 @@ contains
     real(wp) :: frocn
     real(wp) :: rh_max
 
-    real(wp), parameter :: q2_min = 1.e-6_wp        ! kg/kg, same floor the qam cap uses
+    real(wp), parameter :: q2_min = 1.e-6_wp        ! kg/kg, floor on q2 (10x the qam floor of 1e-7 in the column-water update)
     real(wp), parameter :: wind_q2_min = 0.5_wp     ! m/s
     real(wp), parameter :: cq2_min = 5.e-4_wp       ! floor on the ventilation coefficient Cde.
     real(wp), parameter :: A_trop_min = 1.e-3_wp   ! safeguard against division by ~0 in extreme cold profile
@@ -144,9 +146,9 @@ contains
     ! global atmospheric energy budget accumulators (for check_energy)
     e_dh = 0._dp; e_conv = 0._dp; e_rad = 0._dp; e_sha = 0._dp; e_lat = 0._dp
 
-    !$omp parallel do private(i,j,n,rr,convwtr_bdg,prc_tmp,prcw_tmp,prcs_tmp,prc_over_tmp) &
+    !$omp parallel do collapse(2) private(i,j,n,k,rr,convwtr_bdg,prc_tmp,prcw_tmp,prcs_tmp,prc_over_tmp) &
     !$omp private(rh_max,frocn,heff,qold,A_loc,wcon_budget,wcon_in,water_res,dwdt,q2sat,qsat,frsnw,deba,dtdt,dddt,dcdt,tam_zs,rh,tam_old_loc,z_ab,t_ab,r_ab,q_ab,rho_ab,cq2l,gq2,ddtcol) &
-    !$omp reduction(+:e_dh,e_conv,e_rad,e_sha,e_lat)
+    !$omp reduction(+:e_dh,e_conv,e_rad,e_sha,e_lat) reduction(.or.:error)
     do j=1,jm
       do i=1,im
 
@@ -171,15 +173,10 @@ contains
         ! update prognostic atmospheric humidity
         !-------------------------------------
 
-        ! moisture convergence applied to the column-water budget: in implicit-
-        ! diffusion mode the diffusive convergence is already in wcon (from
-        ! diffuse_impl), so only the advective part is added here; in explicit mode
-        ! the diffusion is part of the tendency, so the total convergence is used.
-        if (l_diff_impl) then
-          convwtr_bdg = convwtr_adv(i,j)
-        else
-          convwtr_bdg = convwtr(i,j)
-        endif
+        ! moisture convergence applied to the column-water budget: the diffusive
+        ! convergence is already in wcon (from diffuse_impl), so only the advective
+        ! part is added here.
+        convwtr_bdg = convwtr_adv(i,j)
 
         ! column water content tendency
         dwdt = evpa(i,j)-prc_tmp+convwtr_bdg  ! kg/m2/s
@@ -208,9 +205,9 @@ contains
           wcon(i,j) = ram(i,j)*A_loc + W_strat(i,j)
         endif
 
-        ! underflow: cap qam at 1e-6
-        if (qam(i,j).lt.1.e-6_wp) then
-          qam(i,j) = 1.e-6_wp
+        ! underflow: cap qam at 1e-7
+        if (qam(i,j).lt.1.e-7_wp) then
+          qam(i,j) = 1.e-7_wp
           if (qsat.gt.0._wp) ram(i,j) = qam(i,j)/qsat
           wcon(i,j) = ram(i,j)*A_loc + W_strat(i,j)
         endif
@@ -220,8 +217,11 @@ contains
         prc_tmp = prc_tmp + prc_over_tmp
         prc_over(i,j) = prc_over(i,j) + prc_over_tmp   ! accumulated, see prc_conv above
 
+        ! prc_tmp<0 only if the qam floor above had to add more water than the precipitation of the step:
+        ! the column would fall below the floor even with zero precipitation. That water is created by the
+        ! floor (it cannot be taken back without undoing the floor); it is not booked as negative precipitation
         if (prc_tmp.lt.0._wp) then
-          print *,'WARNING: prc<0 ',prc_tmp,' in (i,j) ',i,j
+          print *,'WARNING: prc<0, water created by the qam floor (kg/m2/s) ',-prc_tmp,' in (i,j) ',i,j
           if (prc_tmp.lt.-1.) error = .true.
           prc_tmp = 0._wp
         endif
@@ -268,7 +268,8 @@ contains
           ! tendency of dust content
           dddt = convdst(i,j) + dust_emis(i,j) - dust_dep(i,j) ! kg/m2/s
           ! new column dust content
-          dam(i,j) = dam(i,j) + dddt/(heff*ra)*tstep     ! kg/m2/s / m * m3/kg * s = kg/m2
+          ! column dust load = dam*heff*ra2a (as in dust), with the surface air density ra2a
+          dam(i,j) = dam(i,j) + dddt/(heff*ra2a(i,j))*tstep     ! kg/m2/s / m * m3/kg * s = kg/kg
 
           if (dam(i,j).lt.0._wp) then
             if (dam(i,j).lt.-1.e-7_wp) print *,'WARNING: dust<0 ',dam(i,j),' in (i,j) ',i,j
@@ -348,6 +349,9 @@ contains
             !
             z_ab = zs(i,j,n) + merge(z_q2_ocn, z_q2, n.eq.i_ocn)
             t_ab = t_prof(zsa(i,j), z_ab, tam(i,j), gams(i,j), gamb(i,j), gamt(i,j), htrop(i,j), 1)
+            ! z_ab is real air above a (lower) surface type, not the imaginary column below the cell-mean surface:
+            ! undo the shift of t_prof's below-ground branch there (surface layer left out below ground)
+            if (z_ab.lt.zsa(i,j)) t_ab = t_ab - (gamb(i,j)-gams(i,j))*hgams*min(1._wp,(zsa(i,j)-z_ab)/hgams)
             r_ab = rh_prof(zsa(i,j), z_ab, ram(i,j), hrm(i,j), htrop(i,j))
             q_ab = r_ab * fqsat(t_ab, p0*exp(-z_ab/hatm))
 
@@ -380,19 +384,18 @@ contains
         ! reduce temperature to sea level
         tsl(i,j) = t_prof(zsa(i,j), 0._wp, tam(i,j), gams(i,j), gamb(i,j), gamt(i,j), 30.e3_wp, 0)
 
-        ! sea level temperature for azonal sea level pressure
-        if (i_tsl.eq.0) then
-          ! the air temperature profile reduced to sea level, with no skin contribution at all
-          tsksl(i,j) = tsl(i,j)
-        else if (i_tsl.eq.1) then
-          ! built from the skin temperature instead: the warmer of tam and tskina, carried down
-          ! through the surface layer and then to sea level
-          tsksl(i,j) = tskina(i,j) &
-            - max(frst(i,j,i_lnd)*tsl_gams_min_lnd+frst(i,j,i_ice)*tsl_gams_min_ice,gams(i,j))*hgams &
-            + ((1._wp-frst(i,j,i_ice))*c_tsl_gam + frst(i,j,i_ice)*c_tsl_gam_ice)*zsa(i,j)
-        else if (i_tsl.eq.2) then
-          tsksl(i,j) = tam(i,j) + c_tsl_gam*zsa(i,j)
-        endif
+        ! temperature for the azonal sea level pressure: hypsometric layer-mean temperature between sea level
+        ! and the 500 hPa height z500 = hatm*ln(2) of the model's own column (the t3 profile incl. the surface
+        ! layer, extrapolated below ground): with p = p0*exp(-z/hatm) the ln(p)-weighted mean of the hypsometric
+        ! equation is the height mean, evaluated with the midpoint rule. (Sea level temperatures built from the
+        ! profile reduced to sea level or from the skin temperature, tried before, gave a surface-anchored
+        ! thermal SLP about twice the ERA thermal part.)
+        tlay(i,j) = 0._wp
+        do k=1,n_tsl_lay
+          tlay(i,j) = tlay(i,j) + t_prof(zsa(i,j), (real(k,wp)-0.5_wp)*z500/real(n_tsl_lay,wp), tam(i,j), &
+            gams(i,j), gamb(i,j), gamt(i,j), htrop(i,j), 1)
+        enddo
+        tlay(i,j) = tlay(i,j)/real(n_tsl_lay,wp)
 
         !-------------------------------------
         ! check for NaNs

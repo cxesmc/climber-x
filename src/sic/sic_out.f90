@@ -26,8 +26,8 @@
 module sic_out
 
   use precision, only : wp
-  use constants, only : pi, g, cap_w, Lf
-  use dim_name, only: dim_lon, dim_lonu, dim_lat, dim_latv, dim_depth, dim_time, dim_month, dim_day, dim_type
+  use constants, only : pi, g, cap_w, Lf, rho_w
+  use dim_name, only: dim_lon, dim_lonu, dim_lat, dim_latv, dim_depth, dim_time, dim_month, dim_day
   use timer, only : n_accel, nyears, year, year_clim, year_now, sec_day, mon, nmon_year, doy, nday_year
   use timer, only : nstep_year_sic, nstep_mon_sic, nyout_sic, ny_out_ts, y_out_ts_clim, time_out_ts_clim
   use timer, only : time_soy_sic, time_eoy_sic, time_out_sic
@@ -35,7 +35,7 @@ module sic_out
   use climber_grid, only : basin_mask, basin_mask2, i_atlantic, i_pacific, i_indian, i_southern
   use climber_grid, only : lon, lat, lonu, latv
   use sic_grid, only : maxi, maxj, phi0, dphi, sv, dxv, area
-  use sic_params, only : dt, l_daily_output, l_diag_dyn, rho_sic
+  use sic_params, only : dt, l_daily_output, l_diag_dyn, rho_sic, rho_snow
   use sic_def, only : sic_class
   use ncio
 
@@ -65,6 +65,7 @@ module sic_out
   type s_out
      real(wp), dimension(:,:), allocatable :: hsic, hsnow, focn, fsic, tsic, tocn
      real(wp), dimension(:,:), allocatable :: dh_sic_dt_therm, dh_sic_dt_dyn, dh_sic_dt_therm_ocn, dh_sic_dt_therm_sic
+     real(wp), dimension(:,:), allocatable :: df_sic_shear
      real(wp), dimension(:,:), allocatable :: lh, sh, lw, fx, fw, fw_brines, e, p_e
      real(wp), dimension(:,:), allocatable :: lh_sic, sh_sic, lw_sic, fx_sic, fw_sic
      real(wp), dimension(:,:), allocatable :: lh_ocn, sh_ocn, lw_ocn, fx_ocn, fw_ocn
@@ -96,7 +97,7 @@ module sic_out
      real(wp), dimension(:,:), allocatable :: fyic_s ! Meridional force due to shearing internal stress [Pa].
      real(wp), dimension(:,:), allocatable :: Cor_v  ! Meridional Coriolis acceleration [m s-2].
      real(wp), dimension(:,:), allocatable :: PFv    ! Meridional hydrostatic pressure driven acceleration [m s-2].
-     real(wp), dimension(:,:), allocatable :: fwt, fwp, fwa
+     real(wp), dimension(:), allocatable :: fwt, fwp, fwa
   end type
 
   type(ts_out), allocatable :: mon_ts(:,:), ann_ts(:)
@@ -196,6 +197,7 @@ contains
     allocate(ann_s%dh_sic_dt_therm_sic(maxi,maxj))
     allocate(ann_s%dh_sic_dt_therm_ocn(maxi,maxj))
     allocate(ann_s%dh_sic_dt_dyn(maxi,maxj))
+    allocate(ann_s%df_sic_shear(maxi,maxj))
     allocate(ann_s%flx_melt_top(maxi,maxj))
     allocate(ann_s%flx_melt_bot(maxi,maxj))
     allocate(ann_s%tocn(maxi,maxj))
@@ -250,9 +252,9 @@ contains
     allocate(ann_s%fyic_s(maxi,maxj)) 
     allocate(ann_s%Cor_v (maxi,maxj)) 
     allocate(ann_s%PFv   (maxi,maxj)) 
-    allocate(ann_s%fwt(3,maxj))
-    allocate(ann_s%fwp(3,maxj))
-    allocate(ann_s%fwa(3,maxj))
+    allocate(ann_s%fwt(maxj))
+    allocate(ann_s%fwp(maxj))
+    allocate(ann_s%fwa(maxj))
 
     do k=1,nmon_year
      allocate(mon_s(k)%hsic(maxi,maxj))
@@ -264,6 +266,7 @@ contains
      allocate(mon_s(k)%dh_sic_dt_therm_sic(maxi,maxj))
      allocate(mon_s(k)%dh_sic_dt_therm_ocn(maxi,maxj))
      allocate(mon_s(k)%dh_sic_dt_dyn(maxi,maxj))
+     allocate(mon_s(k)%df_sic_shear(maxi,maxj))
      allocate(mon_s(k)%flx_melt_top(maxi,maxj))
      allocate(mon_s(k)%flx_melt_bot(maxi,maxj))
      allocate(mon_s(k)%lh(maxi,maxj))
@@ -317,9 +320,9 @@ contains
      allocate(mon_s(k)%fyic_s(maxi,maxj)) 
      allocate(mon_s(k)%Cor_v (maxi,maxj)) 
      allocate(mon_s(k)%PFv   (maxi,maxj)) 
-     allocate(mon_s(k)%fwt(3,maxj))
-     allocate(mon_s(k)%fwp(3,maxj))
-     allocate(mon_s(k)%fwa(3,maxj))
+     allocate(mon_s(k)%fwt(maxj))
+     allocate(mon_s(k)%fwp(maxj))
+     allocate(mon_s(k)%fwa(maxj))
     enddo
 
 
@@ -345,8 +348,8 @@ contains
     real(wp) :: fram_exp
     real(wp) :: denmark_exp
     real(wp) :: buoy_sic_NA(nlatv_buoy), S0, S_sic, S_star, beta
-    real(wp) :: tv2, tv3
-    real(wp) :: fwt(3,maxj), fwp(3,maxj), fwa(3,maxj)
+    real(wp) :: tv
+    real(wp) :: fwt(maxj), fwp(maxj), fwa(maxj)
 
 
     ! current index
@@ -399,14 +402,14 @@ contains
     ! sea ice export through Fram Strait (Sv) 
     fram_exp = 0.0
     do i=i_fram(1),i_fram(2)
-      fram_exp = fram_exp + (sic%fay_sic(i,j_fram)+sic%fdy_sic(i,j_fram))/dt *1.e-6 ! m3/s * Sv/(m3/s) = Sv
+      fram_exp = fram_exp + sic%fay_sic(i,j_fram)/dt *1.e-6 ! m3/s * Sv/(m3/s) = Sv
     enddo
     ann_ts(y)%fram_exp = ann_ts(y)%fram_exp + fram_exp*ann_avg 
 
     ! sea ice export through denmark Strait (Sv) 
     denmark_exp = 0.0
     do i=i_denmark(1),i_denmark(2)
-      denmark_exp = denmark_exp + (sic%fay_sic(i,j_denmark)+sic%fdy_sic(i,j_denmark))/dt *1.e-6 ! m/s*m*m * Sv/(m3/s) = Sv
+      denmark_exp = denmark_exp + sic%fay_sic(i,j_denmark)/dt *1.e-6 ! m/s*m*m * Sv/(m3/s) = Sv
     enddo
     ann_ts(y)%denmark_exp = ann_ts(y)%denmark_exp + denmark_exp*ann_avg 
 
@@ -420,12 +423,13 @@ contains
       buoy_sic_NA(n) = 0.0
       do i=1,maxi
         if (lon(i).gt.-70. .and. basin_mask(i,JNS).eq.i_atlantic) then
+          ! freshwater export as liquid water equivalent of sea ice and snow, fay_* are volumes per time step
           buoy_sic_NA(n) = buoy_sic_NA(n) &
-            + g*beta*S_star*(sic%fay_sic(i,JNS)+sic%fdy_sic(i,JNS))  ! freshwater export, m/s2*kg/m3/psu*psu*m3 = kg*m/s2 = N
+            + g*beta*S_star*(rho_sic*sic%fay_sic(i,JNS)+rho_snow*sic%fay_snow(i,JNS))/rho_w/dt  ! m/s2*kg/m3/psu*psu*m3/s = kg*m/s2 = N
         endif
       enddo
     enddo
-    ann_ts(y)%buoy_sic_NA(:) = ann_ts(y)%buoy_sic_NA(:) + buoy_sic_NA(:)
+    ann_ts(y)%buoy_sic_NA(:) = ann_ts(y)%buoy_sic_NA(:) + buoy_sic_NA(:)*ann_avg
     sic%buoy_sic_NA(:) = buoy_sic_NA(:)
 
 
@@ -481,6 +485,7 @@ contains
        mon_s(m)%dh_sic_dt_therm_sic = 0._wp
        mon_s(m)%dh_sic_dt_therm_ocn = 0._wp
        mon_s(m)%dh_sic_dt_dyn   = 0._wp
+       mon_s(m)%df_sic_shear    = 0._wp
        mon_s(m)%flx_melt_top = 0._wp
        mon_s(m)%flx_melt_bot = 0._wp
        mon_s(m)%lh    = 0._wp
@@ -558,6 +563,7 @@ contains
        mon_s(mon)%dh_sic_dt_therm_sic= mon_s(mon)%dh_sic_dt_therm_sic   + sic%dh_sic_sic/dt*sec_day    * mon_avg
        mon_s(mon)%dh_sic_dt_therm_ocn= mon_s(mon)%dh_sic_dt_therm_ocn   + sic%dh_sic_ocn/dt*sec_day    * mon_avg
        mon_s(mon)%dh_sic_dt_dyn  = mon_s(mon)%dh_sic_dt_dyn     + sic%dh_sic_dt_dyn*sec_day      * mon_avg
+       mon_s(mon)%df_sic_shear   = mon_s(mon)%df_sic_shear      + sic%df_sic_shear*sec_day       * mon_avg
        mon_s(mon)%flx_melt_top = mon_s(mon)%flx_melt_top  + sic%flx_melt_top   * mon_avg
        mon_s(mon)%flx_melt_bot = mon_s(mon)%flx_melt_bot  + sic%flx_melt_bot   * mon_avg
        mon_s(mon)%lh    = mon_s(mon)%lh     + (sic%f_sic*sic%flx_lh_sic + (1._wp-sic%f_sic)*sic%flx_lh_ocn)     * mon_avg
@@ -619,20 +625,12 @@ contains
      do j=1,maxj
        do i=1,maxi
          ! advective transport
-         tv2 = sic%fay_sic(i,j)/dt  ! m3/s
-         ! diffusive transport
-         tv3 = sic%fdy_sic(i,j)/dt  ! m3/s
-         fwt(1,j) = fwt(1,j) + tv2 + tv3
-         fwt(2,j) = fwt(2,j) + tv2
-         fwt(3,j) = fwt(3,j) + tv3
+         tv = sic%fay_sic(i,j)/dt  ! m3/s
+         fwt(j) = fwt(j) + tv
          if (basin_mask2(i,j).eq.i_pacific .or. basin_mask2(i,j).eq.i_indian) then
-           fwp(1,j) = fwp(1,j) + tv2 + tv3
-           fwp(2,j) = fwp(2,j) + tv2
-           fwp(3,j) = fwp(3,j) + tv3
+           fwp(j) = fwp(j) + tv
          else if (basin_mask2(i,j).eq.i_atlantic) then
-           fwa(1,j) = fwa(1,j) + tv2 + tv3
-           fwa(2,j) = fwa(2,j) + tv2
-           fwa(3,j) = fwa(3,j) + tv3
+           fwa(j) = fwa(j) + tv
          endif
        enddo
      enddo
@@ -853,7 +851,6 @@ contains
     call nc_write_dim(fnm, dim_lat, x=lat, axis="y", ncid=ncid)
     call nc_write_dim(fnm, dim_lonu,x=lonu(2:maxi+1),axis="y",ncid=ncid)
     call nc_write_dim(fnm, dim_latv,x=latv(2:maxj+1),axis="y",ncid=ncid)
-    call nc_write_dim(fnm, dim_type,x=1._wp,dx=1._wp,nx=3,units="[tot,adv,diff]",ncid=ncid)
     call nc_close(ncid)
 
    return
@@ -888,6 +885,7 @@ contains
     call nc_write(fnm,"dh_sic_dt_therm_sic",  sngl(vars%dh_sic_dt_therm_sic),  dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="sea ice thickness change from thermodynamics over sea ice area",units="m/day",ncid=ncid)
     call nc_write(fnm,"dh_sic_dt_therm_ocn",  sngl(vars%dh_sic_dt_therm_ocn),  dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="sea ice thickness change from thermodynamics in leads",units="m/day",ncid=ncid)
     call nc_write(fnm,"dh_sic_dt_dyn",  sngl(vars%dh_sic_dt_dyn),  dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="sea ice thickness change from transport",units="m/day",ncid=ncid)
+    call nc_write(fnm,"df_sic_shear",  sngl(vars%df_sic_shear),  dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="sea ice fraction change from shear opening",units="1/day",ncid=ncid)
     call nc_write(fnm,"flx_melt_top", sngl(vars%flx_melt_top), dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="snow/ice melt flux from top",units="W/m2",ncid=ncid)
     call nc_write(fnm,"flx_melt_bot", sngl(vars%flx_melt_bot), dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="snow/ice melt flux from bottom",units="W/m2",ncid=ncid)
     call nc_write(fnm,"lh",    sngl(vars%lh),    dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="latent heat flux",units="W/m2",ncid=ncid)
@@ -936,9 +934,9 @@ contains
     call nc_write(fnm,"str_t ", sngl(vars%str_t  ), dims=[dim_lon,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="The tension stress tensor component",units="Pa m",ncid=ncid)
     call nc_write(fnm,"str_s ", sngl(vars%str_s  ), dims=[dim_lonu,dim_latv,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="The shearing stress tensor component",units="Pa m",ncid=ncid)
 
-    call nc_write(fnm,"fwt   ", sngl(vars%fwt    ), dims=[dim_type,dim_latv,dim_month,dim_time],start=[1,1,ndat,nout],count=[3,maxj,1,1],long_name="Meridional freshwater transport by sea ice",units="Sv",ncid=ncid)
-    call nc_write(fnm,"fwa   ", sngl(vars%fwa    ), dims=[dim_type,dim_latv,dim_month,dim_time],start=[1,1,ndat,nout],count=[3,maxj,1,1],long_name="Meridional freshwater transport by sea ice in the Atlantic",units="Sv",ncid=ncid)
-    call nc_write(fnm,"fwp   ", sngl(vars%fwp    ), dims=[dim_type,dim_latv,dim_month,dim_time],start=[1,1,ndat,nout],count=[3,maxj,1,1],long_name="Meridional freshwater transport by sea ice in the Indo-Pacific",units="Sv",ncid=ncid)
+    call nc_write(fnm,"fwt   ", sngl(vars%fwt    ), dims=[dim_latv,dim_month,dim_time],start=[1,ndat,nout],count=[maxj,1,1],long_name="Meridional freshwater transport by sea ice",units="Sv",ncid=ncid)
+    call nc_write(fnm,"fwa   ", sngl(vars%fwa    ), dims=[dim_latv,dim_month,dim_time],start=[1,ndat,nout],count=[maxj,1,1],long_name="Meridional freshwater transport by sea ice in the Atlantic",units="Sv",ncid=ncid)
+    call nc_write(fnm,"fwp   ", sngl(vars%fwp    ), dims=[dim_latv,dim_month,dim_time],start=[1,ndat,nout],count=[maxj,1,1],long_name="Meridional freshwater transport by sea ice in the Indo-Pacific",units="Sv",ncid=ncid)
 
     if (l_diag_dyn) then
     call nc_write(fnm,"fxic  ", sngl(vars%fxic   ), dims=[dim_lonu,dim_lat,dim_month,dim_time],start=[1,1,ndat,nout],count=[maxi,maxj,1,1],long_name="Zonal force due to internal stresses",units="Pa",ncid=ncid)
@@ -1039,6 +1037,7 @@ contains
     ave%dh_sic_dt_therm_sic= 0._wp
     ave%dh_sic_dt_therm_ocn= 0._wp
     ave%dh_sic_dt_dyn  = 0._wp
+    ave%df_sic_shear   = 0._wp
     ave%flx_melt_top = 0._wp
     ave%flx_melt_bot = 0._wp
     ave%lh    = 0._wp
@@ -1107,6 +1106,7 @@ contains
        ave%dh_sic_dt_therm_sic= ave%dh_sic_dt_therm_sic   + d(k)%dh_sic_dt_therm_sic   / div
        ave%dh_sic_dt_therm_ocn= ave%dh_sic_dt_therm_ocn   + d(k)%dh_sic_dt_therm_ocn   / div
        ave%dh_sic_dt_dyn  = ave%dh_sic_dt_dyn     + d(k)%dh_sic_dt_dyn     / div
+       ave%df_sic_shear   = ave%df_sic_shear      + d(k)%df_sic_shear      / div
        ave%flx_melt_top = ave%flx_melt_top + d(k)%flx_melt_top  / div
        ave%flx_melt_bot = ave%flx_melt_bot + d(k)%flx_melt_bot  / div
        ave%lh    = ave%lh     + d(k)%lh     / div

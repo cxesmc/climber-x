@@ -27,12 +27,9 @@ module hires_to_lowres_mod
 
   use precision, only : wp
   use control, only : flag_lakes
-  use constants, only : pi
   use climber_grid, only : lat
-  use geo_params, only : f_crit, f_crit_eq
-  use geo_params, only : l_ocn_below_shelf
-  use geo_params, only : l_close_panama, l_close_bering
-  use geo_params, only : i_z_min_max, z_ocn_max_quant
+  use ocn_mask_mod, only : f_crit_cell
+  use geo_params, only : i_z_min_max, z_ocn_max_quant, z_ocn_min_quant
   use geo_params, only : l_use_z_bed_std_lowres
   use geo_grid, only : ni, nj, n_topo_sur, i_topo_sur, j_topo_sur, i0_topo, i1_topo, j0_topo, j1_topo
 
@@ -43,16 +40,19 @@ module hires_to_lowres_mod
 
 contains
 
-  subroutine hires_to_lowres(n_lakes, hires_mask, hires_mask_lake, hires_z_topo, hires_z_topo_fil, hires_z_bed, hires_z_sur, hires_z_bed_std, &
+  subroutine hires_to_lowres(n_lakes, mask_ocn, hires_mask, hires_mask_lake, hires_z_topo, hires_z_topo_fil, hires_z_bed, hires_z_sur, hires_z_bed_std, &
     hires_map_runoff, hires_i_runoff, hires_j_runoff, &  ! in
-    f_ocn, f_ocn2, f_lnd, f_ice, f_ice_grd, f_ice_flt, f_lake, f_lake_n, &   ! out
-    z_sur, z_ocn, z_ocn_min, z_ocn_max, z_ocn_max_q, z_ice, z_lake, z_veg, z_veg_min, z_veg_max, z_bed, &   ! out
+    f_ocn, f_lnd, f_ice, f_ice_grd, f_lake, f_lake_n, &   ! out
+    z_sur, z_ocn, z_ocn_min, z_ocn_max, z_ocn_max_q, z_ocn_min_q, z_ice, z_lake, z_veg, z_veg_min, z_veg_max, z_bed, &   ! out
     z_sur_std, z_sur_smooth_std, z_veg_std, &    ! out
-    f_drain_veg, f_drain_ice, i_runoff, j_runoff, i_runoff_veg, j_runoff_veg, i_runoff_ice, j_runoff_ice)   ! out
+    f_drain_veg, f_drain_ice, i_runoff, j_runoff, i_runoff_veg, j_runoff_veg, i_runoff_ice, j_runoff_ice, &   ! out
+    i_runoff_dst, j_runoff_dst, f_runoff_dst, i_runoff_veg_dst, j_runoff_veg_dst, f_runoff_veg_dst, &  ! out
+    i_runoff_ice_dst, j_runoff_ice_dst, f_runoff_ice_dst)   ! out
 
   implicit none
 
   integer, intent(in) :: n_lakes
+  integer, intent(in) :: mask_ocn(:,:)          !! coarse ocean mask from ocn_mask (1 = ocean, 0 = land)
   integer, intent(in) :: hires_mask(:,:)
   integer, intent(in) :: hires_mask_lake(:,:)
   real(wp), intent(in) :: hires_z_topo(:,:)
@@ -65,11 +65,9 @@ contains
   integer, intent(in) :: hires_j_runoff(:,:)
 
   real(wp), intent(out) :: f_ocn(:,:)
-  real(wp), intent(out) :: f_ocn2(:,:)
   real(wp), intent(out) :: f_lnd(:,:)
   real(wp), intent(out) :: f_ice(:,:)
   real(wp), intent(out) :: f_ice_grd(:,:)
-  real(wp), intent(out) :: f_ice_flt(:,:)
   real(wp), intent(out) :: f_lake(:,:)
   real(wp), intent(out) :: f_lake_n(:,:,:)
   real(wp), intent(out) :: z_sur(:,:)
@@ -77,6 +75,7 @@ contains
   real(wp), intent(out) :: z_ocn_min(:,:)
   real(wp), intent(out) :: z_ocn_max(:,:)
   real(wp), intent(out) :: z_ocn_max_q(:,:)
+  real(wp), intent(out) :: z_ocn_min_q(:,:)
   real(wp), intent(out) :: z_ice(:,:)
   real(wp), intent(out) :: z_lake(:,:)
   real(wp), intent(out) :: z_veg(:,:)
@@ -94,9 +93,15 @@ contains
   integer, intent(out) :: j_runoff_veg(:,:)
   integer, intent(out) :: i_runoff_ice(:,:)
   integer, intent(out) :: j_runoff_ice(:,:)
+  ! all destinations (most frequent first) and their fraction of the cell's runoff; size(.,1) = 1 gives the
+  ! single most frequent destination with fraction 1
+  integer, intent(out) :: i_runoff_dst(:,:,:), j_runoff_dst(:,:,:)
+  integer, intent(out) :: i_runoff_veg_dst(:,:,:), j_runoff_veg_dst(:,:,:)
+  integer, intent(out) :: i_runoff_ice_dst(:,:,:), j_runoff_ice_dst(:,:,:)
+  real(wp), intent(out) :: f_runoff_dst(:,:,:), f_runoff_veg_dst(:,:,:), f_runoff_ice_dst(:,:,:)
 
   integer :: i, j, ii, jj, n, nocn, nice, nice_grd, nice_flt, nveg, nlake, nlaken, ncells, nrun_veg, nrun_ice, dir_loc, dir_loc_save, nrun_tot
-  real(wp) :: fcrit
+  real(wp) :: df_ocn
   real(wp) :: variance_subgrid, variance_mean
 
   logical, dimension(:), allocatable :: mask_ndir
@@ -132,7 +137,7 @@ contains
   allocate( z_ocn_tmp2(n_topo_sur) )
   z_ocn_tmp2 = 0._wp
 
-  !$omp parallel do private(i,j,ii,jj,n,fcrit,nocn,nice,nice_grd,nice_flt,nveg,nlake,nlaken,ncells,nrun_veg,nrun_ice) &
+  !$omp parallel do private(i,j,ii,jj,n,df_ocn,nocn,nice,nice_grd,nice_flt,nveg,nlake,nlaken,ncells,nrun_veg,nrun_ice) &
   !$omp private(mask_ndir,i_runoff_cell,j_runoff_cell,dir_count,dir_loc,dir_loc_save,nrun_tot) &
   !$omp private(mask_cell,z_topo_cell,z_topo_fil_cell,z_sur_cell,z_bed_cell,z_bed_std_cell,z_ocn_tmp,map_runoff_cell,mask_cell_roff) &
   !$omp private(variance_subgrid,variance_mean)
@@ -148,74 +153,30 @@ contains
       if (.not.l_use_z_bed_std_lowres) z_bed_std_cell(:) = 0._wp
       map_runoff_cell = pack(hires_map_runoff(i0_topo(i):i1_topo(i),j0_topo(j):j1_topo(j)),.true.)
 
-      ! ocean fraction
-      if (l_ocn_below_shelf) then
-        ! count number of ocean points and floating ice in grid cell
-        nocn = count(mask_cell.eq.2 .or. mask_cell.eq.3) 
-      else
-        ! count number of ocean points in grid cell
-        nocn = count(mask_cell.eq.2) 
-      endif
+      ! ocean fraction: count number of ocean points in grid cell
+      nocn = count(mask_cell.eq.2)
       f_ocn(i,j) = real(nocn,wp)/real(n_topo_sur,wp)
 
-      ! apply critical threshold for ocean/land
-      if (j==1 .or. j.eq.nj) then
-        fcrit = f_crit*2._wp  ! fixme?!
-      else
-        fcrit = f_crit + max(0._wp,(f_crit_eq-f_crit))*cos(lat(j)*pi/180._wp)**30
-      endif
-      if (f_ocn(i,j).lt.fcrit) then
+      ! land/ocean decision (threshold, strait closures, connectivity) is made in ocn_mask
+      df_ocn = 0._wp
+      if (mask_ocn(i,j).eq.0) then
         f_ocn(i,j) = 0._wp
-      endif
-
-      ! fix for Panama
-      if (l_close_panama) then
-        ! close Panama, ocean fraction=0
-        f_ocn(16,23) = 0._wp
-        f_ocn(17:18,22) = 0._wp
-        f_ocn(19:20,21) = 0._wp
-        f_ocn(21,20) = 0._wp
-      endif
-      ! option to close Bering 
-      if (l_close_bering) then
-        ! close Bering, ocean fraction=0
-        f_ocn(1:4,32) = 0._wp
+      else if (f_ocn(i,j).lt.f_crit_cell(j)) then
+        ! strait cell re-opened by the topology repair below the threshold: widen it to the critical fraction at the
+        ! expense of the land fraction (the ocean depth is still derived from the actual ocean points)
+        df_ocn = f_crit_cell(j) - f_ocn(i,j)
+        f_ocn(i,j) = f_crit_cell(j)
       endif
 
       ! land fraction
       f_lnd(i,j) = 1._wp - f_ocn(i,j)
 
-      ! ocean fraction excluding floating ice
-      nocn = count(mask_cell.eq.2) 
-      f_ocn2(i,j) = real(nocn,wp)/real(n_topo_sur,wp)
-      if (f_ocn2(i,j).gt.f_ocn(i,j)) f_ocn2(i,j)=f_ocn(i,j)     ! make sure it is not larger than total ocean fraction
-
-      ! ice fraction
-      ! count number of grounded ice sheet points in grid cell
+      ! ice fraction: grounded and floating ice sheet points, all ice is treated as grounded (no ocean below ice shelves)
       nice_grd = count(mask_cell.eq.0)
-      f_ice_grd(i,j) = real(nice_grd,wp)/real(n_topo_sur,wp)
-      ! count number of floating ice sheet points in grid cell
       nice_flt = count(mask_cell.eq.3)
-      f_ice_flt(i,j) = real(nice_flt,wp)/real(n_topo_sur,wp)
-      ! count number of ice sheet points (grounded and floating) in grid cell
       nice = nice_grd + nice_flt 
-      if (f_ice_flt(i,j).gt.f_ocn(i,j)) then
-        ! if floating ice fraction larger than ocean fraction add floating ice excess to grounded ice
-        f_ice_grd(i,j) = f_ice_grd(i,j) + (f_ice_flt(i,j)-f_ocn(i,j))
-        f_ice_flt(i,j) = f_ocn(i,j) 
-      endif
-      if (.not.l_ocn_below_shelf) then
-        ! all ice is assumed grounded
-        f_ice_grd(i,j) = f_ice_grd(i,j) + f_ice_flt(i,j)
-        f_ice_flt(i,j) = 0._wp
-      endif
-      if (f_ocn2(i,j).gt.0._wp .and. f_ocn2(i,j).lt.fcrit) then
-        ! ocean fraction below critical value, remove ocean and expand floating ice instead
-        f_ice_flt(i,j) = f_ice_flt(i,j) + f_ocn2(i,j)
-        f_ocn2(i,j) = 0._wp
-      endif
-      ! total ice fraction in grid cell
-      f_ice(i,j) = f_ice_grd(i,j) + f_ice_flt(i,j)
+      f_ice_grd(i,j) = real(nice,wp)/real(n_topo_sur,wp)
+      f_ice(i,j) = f_ice_grd(i,j)
 
       ! count number of ice-free and lake-free land points in grid cell
       nveg = count(mask_cell.eq.1) 
@@ -273,6 +234,14 @@ contains
 
       endif
 
+      ! widened strait cell: the extra ocean is taken from the ice-free land first, then from the lakes
+      if (df_ocn.gt.0._wp .and. f_lake(i,j).gt.0._wp) then
+        if (f_ice_grd(i,j)+f_lake(i,j).gt.f_lnd(i,j)) then
+          if (flag_lakes) f_lake_n(:,i,j) = f_lake_n(:,i,j) * max(0._wp,f_lnd(i,j)-f_ice_grd(i,j))/f_lake(i,j)
+          f_lake(i,j) = max(0._wp,f_lnd(i,j)-f_ice_grd(i,j))
+        endif
+      endif
+
       ! drainage fractions to most frequent ocean destination cell
       ! with filled lakes
       mask_cell_roff = mask_cell.ne.2   ! not ocean
@@ -311,6 +280,9 @@ contains
         ! set most frequent runoff destination point
         i_runoff(i,j) = i_runoff_cell(dir_loc)
         j_runoff(i,j) = j_runoff_cell(dir_loc)
+        ! all destinations, most frequent first (the first is the one above)
+        call runoff_destinations(dir_count, i_runoff_cell, j_runoff_cell, &
+          i_runoff_dst(:,i,j), j_runoff_dst(:,i,j), f_runoff_dst(:,i,j))
 
         if (i_runoff(i,j).eq.0) then
           print *,'ERROR i_runoff==0'
@@ -321,6 +293,9 @@ contains
 
         i_runoff(i,j) = 0 
         j_runoff(i,j) = 0
+        i_runoff_dst(:,i,j) = 0
+        j_runoff_dst(:,i,j) = 0
+        f_runoff_dst(:,i,j) = 0._wp
 
       endif
 
@@ -360,6 +335,9 @@ contains
         ! set most frequent runoff destination points 
         i_runoff_veg(i,j) = i_runoff_cell(dir_loc)
         j_runoff_veg(i,j) = j_runoff_cell(dir_loc)
+        ! all destinations, most frequent first (the first is the one above)
+        call runoff_destinations(dir_count, i_runoff_cell, j_runoff_cell, &
+          i_runoff_veg_dst(:,i,j), j_runoff_veg_dst(:,i,j), f_runoff_veg_dst(:,i,j))
 
         !print *,''
         !print *,'i,j',i,j
@@ -383,6 +361,9 @@ contains
 
         i_runoff_veg(i,j) = 0 
         j_runoff_veg(i,j) = 0
+        i_runoff_veg_dst(:,i,j) = 0
+        j_runoff_veg_dst(:,i,j) = 0
+        f_runoff_veg_dst(:,i,j) = 0._wp
 
       endif
 
@@ -420,6 +401,9 @@ contains
         ! set most frequent runoff destination points and relative fraction
         i_runoff_ice(i,j) = i_runoff_cell(dir_loc)
         j_runoff_ice(i,j) = j_runoff_cell(dir_loc)
+        ! all destinations, most frequent first (the first is the one above)
+        call runoff_destinations(dir_count, i_runoff_cell, j_runoff_cell, &
+          i_runoff_ice_dst(:,i,j), j_runoff_ice_dst(:,i,j), f_runoff_ice_dst(:,i,j))
 
         !print *,''
         !print *,'i,j',i,j
@@ -440,6 +424,9 @@ contains
 
         i_runoff_ice(i,j) = 0 
         j_runoff_ice(i,j) = 0
+        i_runoff_ice_dst(:,i,j) = 0
+        j_runoff_ice_dst(:,i,j) = 0
+        f_runoff_ice_dst(:,i,j) = 0._wp
 
       endif
 
@@ -476,12 +463,14 @@ contains
         z_ocn_tmp = pack(z_bed_cell, mask_cell.eq.2,z_ocn_tmp2)
         call bubble_sort(z_ocn_tmp)
         z_ocn_max_q(i,j) = z_ocn_tmp(max(1,nint(real(nocn,wp)*z_ocn_max_quant/100._wp)))
+        z_ocn_min_q(i,j) = z_ocn_tmp(max(1,nint(real(nocn,wp)*z_ocn_min_quant/100._wp)))   ! deep-side quantile (sorted ascending: most negative first)
         !print *,'nocn,z,z_min,z_max,z_q10',nocn,z_ocn(i,j),z_ocn_min(i,j),maxval(z_bed_cell, mask_cell.eq.2),z_ocn_max_q(i,j)
       else
         z_ocn(i,j) = 0._wp
         z_ocn_min(i,j) = 0._wp 
         z_ocn_max(i,j) = 0._wp
         z_ocn_max_q(i,j) = 0._wp
+        z_ocn_min_q(i,j) = 0._wp
       endif
 
       ! grid-cell mean ice-free and land-free land elevation 
@@ -548,6 +537,58 @@ contains
 
 
   end subroutine hires_to_lowres
+
+
+  !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  ! Subroutine :  r u n o f f _ d e s t i n a t i o n s
+  ! Purpose    :  the size(i_dst) most frequent runoff destinations of a coarse
+  !               cell and the fraction of its high resolution points draining
+  !               to each, renormalised over the destinations kept.
+  !               dir_count holds the number of points draining to destination
+  !               (i_cell(n),j_cell(n)) at the first occurrence n of each
+  !               destination and 0 elsewhere. Ties go to the lowest n, so the
+  !               first destination is maxloc(dir_count), the single-destination
+  !               choice, and size(i_dst)=1 gives that one with fraction 1.
+  !+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine runoff_destinations(dir_count, i_cell, j_cell, i_dst, j_dst, f_dst)
+
+    implicit none
+
+    integer, intent(in) :: dir_count(:)
+    integer, intent(in) :: i_cell(:), j_cell(:)
+    integer, intent(out) :: i_dst(:), j_dst(:)
+    real(wp), intent(out) :: f_dst(:)
+
+    integer :: n, k, nu, loc, ntot
+    integer :: idx(size(dir_count)), cnt(size(dir_count))
+
+    ! compress to the unique destinations, keeping their order
+    nu = 0
+    do n=1,size(dir_count)
+      if (dir_count(n).gt.0) then
+        nu = nu+1
+        idx(nu) = n
+        cnt(nu) = dir_count(n)
+      endif
+    enddo
+
+    i_dst = 0
+    j_dst = 0
+    f_dst = 0._wp
+    ntot = 0
+    do k=1,min(size(i_dst),nu)
+      loc = maxloc(cnt(1:nu),1)
+      i_dst(k) = i_cell(idx(loc))
+      j_dst(k) = j_cell(idx(loc))
+      f_dst(k) = real(cnt(loc),wp)
+      ntot = ntot + cnt(loc)
+      cnt(loc) = 0
+    enddo
+    if (ntot.gt.0) f_dst = f_dst/real(ntot,wp)
+
+    return
+
+  end subroutine runoff_destinations
 
   SUBROUTINE Bubble_Sort(a)
   REAL(wp), INTENT(in out), DIMENSION(:) :: a

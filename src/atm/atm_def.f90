@@ -55,18 +55,25 @@ module atm_def
 
       real(wp) :: had_fi   !! ITCZ position latitude (radians)
       real(wp) :: had_width   !! width of Hadley cell (radians)
+      real(wp) :: aht_eq   !! diagnostic: northward atmospheric energy transport across the equator from boundary fluxes (PW)
+      real(wp) :: efe      !! diagnostic: energy flux equator, zero crossing of the implied transport (deg)
+      real(wp) :: ficz     !! ITCZ latitude of the meridional cell geometry (radians)
+      real(wp), allocatable, dimension(:) :: mtz  !! zonal mean mountain torque [p_s dz_s/dx] (N/m2), from zslp
 
       real(wp) :: eccentricity
       real(wp) :: precession
       real(wp) :: obliquity
 
       real(wp) :: t2m_glob_ann
+      real(wp), allocatable, dimension(:,:,:) :: t2m_mon      !! monthly mean 2m temperature, grid cell mean [K], accumulated during the year
+      real(wp), allocatable, dimension(:,:,:) :: t2m_mon_lnd  !! monthly mean 2m temperature over land [K], accumulated during the year
       real(wp) :: dt2m_glob_ann_cum
 
       real(wp), allocatable, dimension(:,:,:) :: solar
       real(wp), allocatable, dimension(:,:) :: solarm
       real(wp), allocatable, dimension(:,:,:) :: cosz
       real(wp), allocatable, dimension(:,:) :: coszm
+      real(wp), allocatable, dimension(:,:) :: coszm_sw   !! effective cos z of the daily-mean SW column (sw_cosz_eff)
       
       real(wp), allocatable, dimension(:,:) :: cam 
       real(wp), allocatable, dimension(:,:) :: co2flx
@@ -78,11 +85,10 @@ module atm_def
 
       real(wp), allocatable, dimension(:,:,:) :: zs
       real(wp), allocatable, dimension(:,:) :: zsa
-      real(wp), allocatable, dimension(:,:) :: zsa_smooth
+      real(wp), allocatable, dimension(:,:) :: rzs    !! m/K, int_0^zsa dz/T of the column (vesta), surface pressure of the mountain torque
       real(wp), allocatable, dimension(:,:) :: slope
       real(wp), allocatable, dimension(:,:) :: slope_x
       real(wp), allocatable, dimension(:,:) :: slope_y
-      real(wp), allocatable, dimension(:,:) :: pzsa0
       real(wp), allocatable, dimension(:,:) :: pzsa
       real(wp), allocatable, dimension(:,:) :: frlnd
       real(wp), allocatable, dimension(:,:) :: frocn
@@ -103,6 +109,8 @@ module atm_def
       real(wp), allocatable, dimension(:,:) :: W_strat    !! stratospheric column water intercept (kg m-2), from vesta
       real(wp), allocatable, dimension(:,:) :: dtcol      !! <t_prof>_mass - tam (K), the column shape offset, from vesta
       real(wp), allocatable, dimension(:,:) :: dtcol_prev !! dtcol at the previous thermodynamic update (K)
+      real(wp), allocatable, dimension(:,:) :: tcol_prev  !! column temperature tam+dtcol at the previous efe_diag call (K)
+      real(wp), allocatable, dimension(:,:) :: wcon_prev  !! column water wcon at the previous efe_diag call (kg m-2)
       real(wp), allocatable, dimension(:,:) :: cld_rh        !! cloud fraction (.)
       real(wp), allocatable, dimension(:,:) :: cld_low        !! cloud fraction (.)
       real(wp), allocatable, dimension(:,:) :: cld        !! cloud fraction (.)
@@ -126,6 +134,9 @@ module atm_def
       real(wp), allocatable, dimension(:,:) :: aerosol_ot !! aerosol optical thickness (.)
       real(wp), allocatable, dimension(:,:) :: aerosol_im !! aerosol imaginary refractive index (.)
       real(wp), allocatable, dimension(:,:) :: so4        !! atmospheric SO4 load (kg/m2)
+      real(wp), allocatable, dimension(:,:) :: clot_nat   !! cloud optical thickness without anthropogenic SO4 (.), for l_diag_rf_so4
+      real(wp), allocatable, dimension(:,:) :: rf_so4_de  !! SO4 direct radiative forcing at TOA (W/m2)
+      real(wp), allocatable, dimension(:,:) :: rf_so4_ie  !! SO4 indirect (Twomey) radiative forcing at TOA (W/m2)
       real(wp), allocatable, dimension(:,:,:) :: o3       !! atmospheric O3 concentration (mol/mol)
 
       real(wp), allocatable, dimension(:,:) :: hdust      !! dust height scale (m)
@@ -175,11 +186,15 @@ module atm_def
       real(wp), allocatable, dimension(:,:,:) :: cos_acbar
       real(wp), allocatable, dimension(:,:,:) :: sin_acbar
       real(wp), allocatable, dimension(:,:,:) :: epsa
-      real(wp), allocatable, dimension(:,:) :: atsl
       real(wp), allocatable, dimension(:,:) :: aslp
       real(wp), allocatable, dimension(:,:) :: aslp_temp
-      real(wp), allocatable, dimension(:,:) :: aslp_topo
-      real(wp), allocatable, dimension(:,:) :: dz500
+      real(wp), allocatable, dimension(:,:) :: aslp_sw_topo   !! Pa, azonal SLP of the topographically forced stationary waves (before the tapers/filter/relaxation of aslp)
+      real(wp), allocatable, dimension(:,:) :: aslp_sw_eddy   !! Pa, azonal SLP of the stationary waves forced by the transient eddies (idem)
+      real(wp), allocatable, dimension(:,:,:) :: aslp_temp_hcoef  !! Pa, harmonic coefficients of the aslp_temp seasonal climatology (mean, cos/sin pairs), used only if c_slp_clim_f<1
+      real(wp), allocatable, dimension(:,:,:) :: aslp_temp_hacc   !! Pa, running projection of the current year's aslp_temp on the harmonics
+      real(wp) :: aslp_temp_hnday  !! days accumulated in aslp_temp_hacc this year
+      real(wp) :: aslp_temp_hnyr   !! complete years entered into aslp_temp_hcoef
+      real(wp), allocatable, dimension(:) :: aslp_temp_lc  !! K, time-relaxed land-mean azonal sea level temperature per row (weight of the upstream shift, c_aslp_temp_dT>0)
       real(wp), allocatable, dimension(:,:) :: slp
       real(wp), allocatable, dimension(:,:) :: slp_dat
       real(wp), allocatable, dimension(:,:) :: tsl_dat
@@ -208,8 +223,6 @@ module atm_def
       real(wp), allocatable, dimension(:,:,:) :: v3
       real(wp), allocatable, dimension(:,:,:) :: uter
       real(wp), allocatable, dimension(:,:,:) :: vter
-      real(wp), allocatable, dimension(:,:,:) :: uterf
-      real(wp), allocatable, dimension(:,:,:) :: vterf
       real(wp), allocatable, dimension(:,:,:) :: fax
       real(wp), allocatable, dimension(:,:,:) :: faxo
       real(wp), allocatable, dimension(:,:,:) :: fay
@@ -286,18 +299,17 @@ module atm_def
       real(wp), allocatable, dimension(:,:) :: lwr_cld
 
       real(wp), allocatable, dimension(:,:) :: tsl
-      real(wp), allocatable, dimension(:,:) :: tsksl
+      real(wp), allocatable, dimension(:,:) :: tlay
 
-      real(wp), allocatable, dimension(:,:) :: eke
-      real(wp), allocatable, dimension(:,:) :: sam
+      real(wp), allocatable, dimension(:,:) :: eke_era_clim ! prescribed ERA5 all-band 1000-200 hPa EKE climatology (eke_all_int_ag), m2/s2
+      real(wp), allocatable, dimension(:,:) :: eke          ! eddy kinetic energy (prognostic, comparable to the vertically averaged reanalysis EKE), m2/s2
       real(wp), allocatable, dimension(:,:) :: synprod
-      real(wp), allocatable, dimension(:,:) :: syndiss
-      real(wp), allocatable, dimension(:,:) :: synadv
-      real(wp), allocatable, dimension(:,:) :: syndif
       real(wp), allocatable, dimension(:,:,:) :: synsur
       real(wp), allocatable, dimension(:,:) :: cdif     
       real(wp), allocatable, dimension(:,:) :: diffx
       real(wp), allocatable, dimension(:,:) :: diffy
+      real(wp), allocatable, dimension(:,:) :: diffx_wtr   !! macro-diffusivity for water vapour, dust and CO2
+      real(wp), allocatable, dimension(:,:) :: diffy_wtr
 
     end type
 

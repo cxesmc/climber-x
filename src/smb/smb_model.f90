@@ -27,6 +27,7 @@ module smb_model
 
   use nml
   use ncio
+  use grid_nc, only : grid_nc_write_map
   use precision, only : wp, dp
   use timer, only : year, year_ini, year_now, doy, mon, nmon_year, nday_year, day_year, nstep_mon_smb, nstep_year_smb, sec_year, sec_mon
   use timer, only : time_soy_smb, time_eoy_smb, time_eom_smb
@@ -41,7 +42,9 @@ module smb_model
   use smb_params, only : l_Tvar_ann, Tvar_ann_amp, Tvar_ann_period
   use smb_params, only : l_Tvar_day, Tvar_day_amp, Tvar_day_period
   use smb_params, only : l_write_timer
+  use smb_params, only : alb_bare_file, l_uniform_bare_alb, l_uniform_bare_alb_polar
   use smb_def, only : smb_in_class, smb_class
+  use ocn_params, only : relax_run
 
   use fake_atm_hires_mod, only : fake_atm_hires_type, fake_atm_hires_init, fake_atm_hires_update
   use coords, only : grid_allocate, grid_init, grid_class
@@ -488,7 +491,7 @@ contains
 
       !    fnm = "test_smb.nc"
       !    call nc_create(fnm)
-      !    call nc_open(fnm,ncid)
+      !    call nc_open(fnm,ncid,writable=.true.)
       !    call nc_write_dim(fnm,"nx",x=1._wp,dx=1._wp,nx=smb%grid%G%nx,ncid=ncid)
       !    call nc_write_dim(fnm,"ny",x=1._wp,dx=1._wp,nx=smb%grid%G%ny,ncid=ncid)
       !    call nc_write(fnm,"t2m",      smb%t2m,dims=["nx","ny"],start=[1,1],count=[smb%grid%G%nx,smb%grid%G%ny],ncid=ncid)
@@ -517,7 +520,7 @@ contains
 
       !-------------------------------------
       ! call SEMI 
-      call semi(i ,j ,smb%f_ice(i,j), smb%alb_ice(i,j), & ! in
+      call semi(i ,j ,smb%f_ice(i,j), smb%alb_ice(i,j), smb%alb_bare_vis(i,j), smb%alb_bare_nir(i,j), & ! in
         smb%z_sur_eff(i,j), smb%z_sur_i(i,j), smb%z_sur_std(i,j), &     ! in
         smb%dz_dx_sur(i,j), smb%dz_dy_sur(i,j), smb%dz_sur(i,j), smb%f_ele(i,j), & ! in
         smb%tam_i(i,j), smb%t2m_bias_i(i,j,doy), smb%dTvar, smb%gam_i(i,j), smb%tstd_i(i,j), smb%ram_i(i,j), &
@@ -535,7 +538,7 @@ contains
         smb%snow_grain(i,j), smb%dust_con(i,j), & ! out
         smb%alb_vis_dir(i,j), smb%alb_nir_dir(i,j), smb%alb_vis_dif(i,j), smb%alb_nir_dif(i,j), &   ! out
         smb%alb_snow_vis_dir(i,j), smb%alb_snow_nir_dir(i,j), smb%alb_snow_vis_dif(i,j), smb%alb_snow_nir_dif(i,j), &   ! out
-        smb%dt_snowfree(i,j), smb%alb_bg(i,j), smb%albedo(i,j), smb%cld(i,j), smb%swnet(i,j), smb%swnet_min(i,j), smb%swdown(i,j), smb%lwdown(i,j), &  ! out
+        smb%dt_snowfree(i,j), smb%alb_bg_vis(i,j), smb%alb_bg_nir(i,j), smb%albedo(i,j), smb%cld(i,j), smb%swnet(i,j), smb%swnet_min(i,j), smb%swdown(i,j), smb%lwdown(i,j), &  ! out
         smb%flx_g(i,j), smb%dflxg_dT(i,j), smb%flx_melt(i,j), smb%flx_sh(i,j), smb%flx_lwu(i,j), smb%flx_lh(i,j), smb%evp(i,j), &   ! out
         smb%num_lh(i,j), smb%num_sh(i,j), smb%num_sw(i,j), smb%num_lw(i,j), smb%denom_lh(i,j), smb%denom_sh(i,j), smb%denom_lw(i,j), &  ! out
         smb%f_sh(i,j), smb%f_e(i,j), smb%f_lh(i,j), smb%f_lw(i,j), & ! out
@@ -701,10 +704,91 @@ contains
     endif
   endif
 
+  ! fields handed on to the coupler
+  call smb_coupler_fields(smb)
+
 
   return
 
   end subroutine smb_update
+
+
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  ! Subroutine :  s m b _ c o u p l e r _ f i e l d s
+  ! Purpose    :  aggregate the fields smb hands on to the climate model to the coupler
+  !               grid: the daily ice sheet albedo (every call) and the time-relaxed monthly
+  !               ice sheet runoff and melt (end of year). They are smb state: smb_to_cmn
+  !               only copies them, also in the years without smb call.
+  ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+  subroutine smb_coupler_fields(smb)
+
+    implicit none
+
+    type(smb_class), intent(inout) :: smb
+
+    integer :: i, j, ii, jj, ncells_ice, nx_c, ny_c
+    real(wp), allocatable, dimension(:,:,:) :: runoff_mon, melt_mon
+
+
+    nx_c = size(smb%alb_vis_dir_cmn,1)
+    ny_c = size(smb%alb_vis_dir_cmn,2)
+
+    ! average albedo over the ice sheet cells of each coupler grid cell, for the current day
+    do i=1,nx_c
+      do j=1,ny_c
+        if (smb%grid_smb_to_cmn%ncells(i,j)>0) then
+          smb%alb_vis_dir_cmn(i,j,doy) = 0._wp
+          smb%alb_vis_dif_cmn(i,j,doy) = 0._wp
+          smb%alb_nir_dir_cmn(i,j,doy) = 0._wp
+          smb%alb_nir_dif_cmn(i,j,doy) = 0._wp
+        endif
+      enddo
+    enddo
+    do ii=1,smb%grid%G%nx
+      do jj=1,smb%grid%G%ny
+        if (smb%mask_ice(ii,jj).eq.1) then
+          i = smb%grid_smb_to_cmn%i_lowres(ii,jj)
+          j = smb%grid_smb_to_cmn%j_lowres(ii,jj)
+          ncells_ice = smb%grid_smb_to_cmn%ncells_ice(i,j)
+          if (ncells_ice.gt.0) then
+            smb%alb_vis_dir_cmn(i,j,doy) = smb%alb_vis_dir_cmn(i,j,doy) + smb%alb_vis_dir(ii,jj)/ncells_ice
+            smb%alb_vis_dif_cmn(i,j,doy) = smb%alb_vis_dif_cmn(i,j,doy) + smb%alb_vis_dif(ii,jj)/ncells_ice
+            smb%alb_nir_dir_cmn(i,j,doy) = smb%alb_nir_dir_cmn(i,j,doy) + smb%alb_nir_dir(ii,jj)/ncells_ice
+            smb%alb_nir_dif_cmn(i,j,doy) = smb%alb_nir_dif_cmn(i,j,doy) + smb%alb_nir_dif(ii,jj)/ncells_ice
+          endif
+        endif
+      enddo
+    enddo
+
+    if (time_eoy_smb) then
+      ! integrate monthly runoff and ice melt over the ice sheet area of each coupler grid cell
+      allocate(runoff_mon(nx_c,ny_c,nmon_year), source=0._wp)
+      allocate(melt_mon(nx_c,ny_c,nmon_year), source=0._wp)
+      do ii=1,smb%grid%G%nx
+        do jj=1,smb%grid%G%ny
+          if (smb%mask_ice(ii,jj).eq.1) then
+            i = smb%grid_smb_to_cmn%i_lowres(ii,jj)
+            j = smb%grid_smb_to_cmn%j_lowres(ii,jj)
+            runoff_mon(i,j,:) = runoff_mon(i,j,:) + smb%mon_runoff(ii,jj,:)*smb%grid%area(ii,jj)*1.e6_wp   ! kg/m2/s * m2 -> kg/s
+            melt_mon(i,j,:)   = melt_mon(i,j,:)   + smb%mon_icemelt(ii,jj,:)*smb%grid%area(ii,jj)*1.e6_wp  ! kg/m2/s * m2 -> kg/s
+          endif
+        enddo
+      enddo
+      ! smooth in time
+      do i=1,nx_c
+        do j=1,ny_c
+          if (smb%grid_smb_to_cmn%ncells(i,j)>0) then
+            smb%runoff_ice_cmn(i,j,:) = relax_run*smb%runoff_ice_cmn(i,j,:) + (1._wp-relax_run)*runoff_mon(i,j,:)
+            smb%melt_ice_cmn(i,j,:)   = relax_run*smb%melt_ice_cmn(i,j,:)   + (1._wp-relax_run)*melt_mon(i,j,:)
+          endif
+        enddo
+      enddo
+      deallocate(runoff_mon, melt_mon)
+    endif
+
+    return
+
+  end subroutine smb_coupler_fields
       
 
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
@@ -731,6 +815,7 @@ contains
     type(map_class) :: maps_maxice_to_ice
     integer, dimension(:,:), allocatable :: maxi
     real(wp), dimension(:), allocatable :: lon_maxi, lat_maxi
+    real(wp), dimension(:,:), allocatable :: alb_bare_vis_lr, alb_bare_nir_lr
 
 
     call smb_params_init
@@ -747,8 +832,16 @@ contains
     allocate(smb%grid_smb_to_cmn%j_lowres(smb%grid%G%nx,smb%grid%G%ny))
     allocate(smb%grid_smb_to_cmn%ncells(cmn_grid%G%nx,cmn_grid%G%ny))
     allocate(smb%grid_smb_to_cmn%ncells_ice(cmn_grid%G%nx,cmn_grid%G%ny))
+    allocate(smb%alb_vis_dir_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nday_year), source=0._wp)
+    allocate(smb%alb_vis_dif_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nday_year), source=0._wp)
+    allocate(smb%alb_nir_dir_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nday_year), source=0._wp)
+    allocate(smb%alb_nir_dif_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nday_year), source=0._wp)
+    allocate(smb%runoff_ice_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nmon_year), source=0._wp)
+    allocate(smb%melt_ice_cmn(cmn_grid%G%nx,cmn_grid%G%ny,nmon_year), source=0._wp)
     dlon_sur = cmn_grid%lon(2,1)-cmn_grid%lon(1,1)
     dlat_sur = cmn_grid%lat(1,2)-cmn_grid%lat(1,1)
+    smb%grid_smb_to_cmn%i_lowres = 0
+    smb%grid_smb_to_cmn%j_lowres = 0
     smb%grid_smb_to_cmn%ncells = 0
     do i=1,cmn_grid%G%nx
       do j=1,cmn_grid%G%ny
@@ -900,6 +993,7 @@ contains
     call grid_allocate(smb%grid, smb%z_sur_eff        )
     call grid_allocate(smb%grid, smb%z_sur_fil        )
     call grid_allocate(smb%grid, smb%z_bed_std        )
+    call grid_allocate(smb%grid, smb%z_sur_std        )
     call grid_allocate(smb%grid, smb%h_ice            )
     call grid_allocate(smb%grid, smb%dz_dx_sur        )
     call grid_allocate(smb%grid, smb%dz_dy_sur        )
@@ -960,7 +1054,10 @@ contains
     call grid_allocate(smb%grid, smb%albedo           )
     call grid_allocate(smb%grid, smb%f_ice            )
     call grid_allocate(smb%grid, smb%f_ice_old        )
-    call grid_allocate(smb%grid, smb%alb_bg           )
+    call grid_allocate(smb%grid, smb%alb_bg_vis       )
+    call grid_allocate(smb%grid, smb%alb_bg_nir       )
+    call grid_allocate(smb%grid, smb%alb_bare_vis     )
+    call grid_allocate(smb%grid, smb%alb_bare_nir     )
     call grid_allocate(smb%grid, smb%dt_snowfree      )
     call grid_allocate(smb%grid, smb%alb_ice          )
     call grid_allocate(smb%grid, smb%alb_vis_dir )
@@ -1043,6 +1140,42 @@ contains
     call grid_allocate(smb%grid, smb%simple%runoff          )
     call grid_allocate(smb%grid, smb%simple%smb             )
     call grid_allocate(smb%grid, smb%simple%t_ice           )
+
+    ! bare soil/desert albedo, read on coupler grid (same as land model)
+    allocate(alb_bare_vis_lr(cmn_grid%G%nx,cmn_grid%G%ny))
+    allocate(alb_bare_nir_lr(cmn_grid%G%nx,cmn_grid%G%ny))
+    if (l_uniform_bare_alb) then
+      alb_bare_vis_lr = surf_par%alb_bare_vis_u
+      alb_bare_nir_lr = surf_par%alb_bare_nir_u
+    else
+      call nc_read(trim(alb_bare_file), "a_vis", alb_bare_vis_lr)
+      call nc_read(trim(alb_bare_file), "a_nir", alb_bare_nir_lr)
+    endif
+    if (l_uniform_bare_alb_polar) then
+      ! set to constant value in mid- to high latitudes (poleward of 50°)
+      do i=1,cmn_grid%G%nx
+        do j=1,cmn_grid%G%ny
+          if (abs(cmn_grid%lat(i,j)).gt.50._wp) then
+            alb_bare_vis_lr(i,j) = surf_par%alb_bare_vis_polar
+            alb_bare_nir_lr(i,j) = surf_par%alb_bare_nir_polar
+          endif
+        enddo
+      enddo
+    endif
+    ! assign value of corresponding coupler grid cell to each smb grid cell (no interpolation)
+    do i=1,smb%grid%G%nx
+      do j=1,smb%grid%G%ny
+        ii = smb%grid_smb_to_cmn%i_lowres(i,j)
+        jj = smb%grid_smb_to_cmn%j_lowres(i,j)
+        if (ii.eq.0 .or. jj.eq.0) then
+          print *,'ERROR in smb_init: no coupler grid cell found for smb grid cell',i,j
+          error stop
+        endif
+        smb%alb_bare_vis(i,j) = alb_bare_vis_lr(ii,jj)
+        smb%alb_bare_nir(i,j) = alb_bare_nir_lr(ii,jj)
+      enddo
+    enddo
+    deallocate(alb_bare_vis_lr, alb_bare_nir_lr)
 
     ! initialize smb_in variables
     smb_in%z_sur = 0._wp
@@ -1237,6 +1370,14 @@ contains
 
       smb%snow_grain       = snow_par%snow_grain_fresh
       smb%dust_con         = 0._wp 
+
+      ! fields handed on to the ice sheet model (no surface forcing before the first smb call)
+      smb%ann_smb    = 0._wp
+      smb%ann_prc    = 0._wp
+      smb%ann_evp    = 0._wp
+      smb%ann_runoff = 0._wp
+      smb%t_ground   = 0._wp
+      smb%z_sur_std  = 0._wp
 
       smb%alb_ice = surf_par%alb_firn
       smb%alb_vis_dir = 0._wp 
@@ -1447,7 +1588,10 @@ contains
     deallocate(smb%albedo           )
     deallocate(smb%f_ice            )
     deallocate(smb%f_ice_old        )
-    deallocate(smb%alb_bg           )
+    deallocate(smb%alb_bg_vis       )
+    deallocate(smb%alb_bg_nir       )
+    deallocate(smb%alb_bare_vis     )
+    deallocate(smb%alb_bare_nir     )
     deallocate(smb%alb_ice          )
     deallocate(smb%dt_snowfree      )
     deallocate(smb%alb_vis_dir )
@@ -1556,90 +1700,126 @@ contains
     ! Create the netcdf file and the dimension variables
     call nc_create(fnm)
     call nc_open(fnm,ncid,writable=.TRUE.)
-    call nc_write_dim(fnm,dim_x,x=smb%grid%G%x0,dx=smb%grid%G%dx,nx=nx,axis="x",units="m",ncid=ncid)
-    call nc_write_dim(fnm,dim_y,x=smb%grid%G%y0,dx=smb%grid%G%dy,nx=ny,axis="y",units="m",ncid=ncid)
+    call nc_write_dim(fnm,dim_x,x=smb%grid%G%x0,dx=smb%grid%G%dx,nx=nx,axis="x",units="km",ncid=ncid)
+    call nc_write_dim(fnm,dim_y,x=smb%grid%G%y0,dx=smb%grid%G%dy,nx=ny,axis="y",units="km",ncid=ncid)
     call nc_write_dim(fnm,dim_month,x=1,dx=1,nx=nmon_year,units="mon",ncid=ncid)
+    call nc_write_dim(fnm,"g",x=1,dx=1,nx=1,ncid=ncid)
+    call nc_write_dim(fnm,"lon_cmn",x=1,dx=1,nx=size(smb%alb_vis_dir_cmn,1),ncid=ncid)
+    call nc_write_dim(fnm,"lat_cmn",x=1,dx=1,nx=size(smb%alb_vis_dir_cmn,2),ncid=ncid)
+    call nc_write_dim(fnm,"day",x=1,dx=1,nx=nday_year,units="doy",ncid=ncid)
+    call nc_write_dim(fnm,"mon",x=1,dx=1,nx=nmon_year,units="mon",ncid=ncid)
     call nc_write_dim(fnm,dim_depth,x=0,dx=1,nx=nl+1,axis="z",units="#",ncid=ncid)
 
     call nc_write(fnm,"mask_smb", smb%mask_smb, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="mask where to compute surface mass balance",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="mask where to compute surface mass balance",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"mask_ice", smb%mask_ice, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="ice mask",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="ice mask",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"mask_ice_old", smb%mask_ice_old, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="old ice mask",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="old ice mask",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"f_ice", smb%f_ice, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="ice cover fraction",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="ice cover fraction",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"mask_snow", smb%mask_snow, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="snow mask",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="snow mask",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"t_skin", smb%t_skin, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="skin temperature",grid_mapping="polar_stereographic",units="K",ncid=ncid)    
+      long_name="skin temperature",grid_mapping="crs",units="K",ncid=ncid)    
 
     call nc_write(fnm,"t2m", smb%t2m, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="surface air 2m temperature",grid_mapping="polar_stereographic",units="K",ncid=ncid)    
+      long_name="surface air 2m temperature",grid_mapping="crs",units="K",ncid=ncid)    
 
     call nc_write(fnm,"t_prof", smb%t_prof, dims=[dim_x,dim_y,dim_depth],start=[1,1,1],count=[nx,ny,nl+1], &
-      long_name="snow+ice/soil temperature profile",grid_mapping="polar_stereographic",units="K",ncid=ncid)    
+      long_name="snow+ice/soil temperature profile",grid_mapping="crs",units="K",ncid=ncid)    
 
     call nc_write(fnm,"t_ice", smb%t_ice, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="annual mean surface ice temperature",grid_mapping="polar_stereographic",units="degC",ncid=ncid)    
+      long_name="annual mean surface ice temperature",grid_mapping="crs",units="degC",ncid=ncid)    
 
     call nc_write(fnm,"runoff", smb%mon_runoff, dims=[dim_x,dim_y,dim_month],start=[1,1,1],count=[nx,ny,nmon_year], &
-      long_name="monthly mean runoff",grid_mapping="polar_stereographic",units="kg/m2/s",ncid=ncid)    
+      long_name="monthly mean runoff",grid_mapping="crs",units="kg/m2/s",ncid=ncid)    
 
     call nc_write(fnm,"mon_icemelt", smb%mon_icemelt, dims=[dim_x,dim_y,dim_month],start=[1,1,1],count=[nx,ny,nmon_year], &
-      long_name="monthly mean icemelt",grid_mapping="polar_stereographic",units="kg/m2/s",ncid=ncid)    
+      long_name="monthly mean icemelt",grid_mapping="crs",units="kg/m2/s",ncid=ncid)    
 
     call nc_write(fnm,"snowmelt", smb%snowmelt, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="snowmelt",grid_mapping="polar_stereographic",units="kg/m2/s",ncid=ncid)    
+      long_name="snowmelt",grid_mapping="crs",units="kg/m2/s",ncid=ncid)    
 
     call nc_write(fnm,"icemelt", smb%icemelt, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="icemelt",grid_mapping="polar_stereographic",units="kg/m2/s",ncid=ncid)    
+      long_name="icemelt",grid_mapping="crs",units="kg/m2/s",ncid=ncid)    
 
     call nc_write(fnm,"evp", smb%evp, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="evaporation",grid_mapping="polar_stereographic",units="kg/m2/s",ncid=ncid)    
+      long_name="evaporation",grid_mapping="crs",units="kg/m2/s",ncid=ncid)    
 
     call nc_write(fnm,"refreezing", smb%refreezing, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="refreezing",grid_mapping="polar_stereographic",units="kg/m2/s",ncid=ncid)    
+      long_name="refreezing",grid_mapping="crs",units="kg/m2/s",ncid=ncid)    
 
     call nc_write(fnm,"refreezing_sum", smb%refreezing_sum, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="refreezing summed up over the year",grid_mapping="polar_stereographic",units="kg/m2",ncid=ncid)    
+      long_name="refreezing summed up over the year",grid_mapping="crs",units="kg/m2",ncid=ncid)    
 
     call nc_write(fnm,"w_snow", smb%w_snow, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="snow water equivalent",grid_mapping="polar_stereographic",units="kg/m2",ncid=ncid)    
+      long_name="snow water equivalent",grid_mapping="crs",units="kg/m2",ncid=ncid)    
 
     call nc_write(fnm,"w_snow_max", smb%w_snow_max, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="seasonal max snow water equivalent",grid_mapping="polar_stereographic",units="kg/m2",ncid=ncid)    
+      long_name="seasonal max snow water equivalent",grid_mapping="crs",units="kg/m2",ncid=ncid)    
 
     call nc_write(fnm,"h_snow", smb%h_snow, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="snow thickness",grid_mapping="polar_stereographic",units="m",ncid=ncid)    
+      long_name="snow thickness",grid_mapping="crs",units="m",ncid=ncid)    
 
     call nc_write(fnm,"snow_grain", smb%snow_grain, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="snow grain size",grid_mapping="polar_stereographic",units="um",ncid=ncid)    
+      long_name="snow grain size",grid_mapping="crs",units="um",ncid=ncid)    
 
     call nc_write(fnm,"dust_con", smb%dust_con, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="dust concentration in snow",grid_mapping="polar_stereographic",units="kg/kg",ncid=ncid)    
+      long_name="dust concentration in snow",grid_mapping="crs",units="kg/kg",ncid=ncid)    
 
     call nc_write(fnm,"alb_ice", smb%alb_ice, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="ice albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="ice albedo",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"alb_vis_dir", smb%alb_vis_dir, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="clear-sky visible albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="clear-sky visible albedo",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"alb_nir_dir", smb%alb_nir_dir, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="clear-sky near-infrared albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="clear-sky near-infrared albedo",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"alb_vis_dif", smb%alb_vis_dif, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="diffuse visible albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="diffuse visible albedo",grid_mapping="crs",units="/",ncid=ncid)    
 
     call nc_write(fnm,"alb_nir_dif", smb%alb_nir_dif, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
-      long_name="diffuse near-infrared albedo",grid_mapping="polar_stereographic",units="/",ncid=ncid)    
+      long_name="diffuse near-infrared albedo",grid_mapping="crs",units="/",ncid=ncid)    
+
+    ! annual fields handed on to the ice sheet model (smb_to_ice), which keeps them until the next smb call
+    call nc_write(fnm,"ann_smb", smb%ann_smb, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
+      long_name="annual surface mass balance",grid_mapping="crs",units="kg/m2",ncid=ncid)    
+    call nc_write(fnm,"ann_prc", smb%ann_prc, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
+      long_name="annual precipitation",grid_mapping="crs",units="kg/m2",ncid=ncid)    
+    call nc_write(fnm,"ann_evp", smb%ann_evp, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
+      long_name="annual evaporation",grid_mapping="crs",units="kg/m2",ncid=ncid)    
+    call nc_write(fnm,"ann_runoff", smb%ann_runoff, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
+      long_name="annual runoff",grid_mapping="crs",units="kg/m2",ncid=ncid)    
+    call nc_write(fnm,"t_ground", smb%t_ground, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
+      long_name="ground temperature",grid_mapping="crs",units="degC",ncid=ncid)    
+    call nc_write(fnm,"z_sur_std", smb%z_sur_std, dims=[dim_x,dim_y],start=[1,1],count=[nx,ny], &
+      long_name="sub-grid standard deviation of surface elevation",grid_mapping="crs",units="m",ncid=ncid)    
+
+    call nc_write(fnm,"dTvar_ann", smb%dTvar_ann, dim1="g", long_name="imposed annual temperature variability",units="K",ncid=ncid)
+
+    ! fields handed on to the coupler, on the coupler grid
+    call nc_write(fnm,"alb_vis_dir_cmn", smb%alb_vis_dir_cmn, dims=["lon_cmn","lat_cmn","day    "], &
+      long_name="daily ice sheet albedo on the coupler grid, visible direct",units="/",ncid=ncid)
+    call nc_write(fnm,"alb_vis_dif_cmn", smb%alb_vis_dif_cmn, dims=["lon_cmn","lat_cmn","day    "], &
+      long_name="daily ice sheet albedo on the coupler grid, visible diffuse",units="/",ncid=ncid)
+    call nc_write(fnm,"alb_nir_dir_cmn", smb%alb_nir_dir_cmn, dims=["lon_cmn","lat_cmn","day    "], &
+      long_name="daily ice sheet albedo on the coupler grid, near infrared direct",units="/",ncid=ncid)
+    call nc_write(fnm,"alb_nir_dif_cmn", smb%alb_nir_dif_cmn, dims=["lon_cmn","lat_cmn","day    "], &
+      long_name="daily ice sheet albedo on the coupler grid, near infrared diffuse",units="/",ncid=ncid)
+    call nc_write(fnm,"runoff_ice_cmn", smb%runoff_ice_cmn, dims=["lon_cmn","lat_cmn","mon    "], &
+      long_name="monthly ice sheet runoff on the coupler grid, time relaxed",units="kg/s",ncid=ncid)
+    call nc_write(fnm,"melt_ice_cmn", smb%melt_ice_cmn, dims=["lon_cmn","lat_cmn","mon    "], &
+      long_name="monthly ice sheet melt on the coupler grid, time relaxed",units="kg/s",ncid=ncid)
 
     call nc_close(ncid)
+    call grid_nc_write_map(fnm, smb%grid, dim_x, dim_y, 1.d-3)
 
 
   end subroutine smb_write_restart
@@ -1706,6 +1886,23 @@ contains
     call nc_read(fnm,"alb_vis_dif", smb%alb_vis_dif)
     call nc_read(fnm,"alb_nir_dir", smb%alb_nir_dir)
     call nc_read(fnm,"alb_nir_dif", smb%alb_nir_dif)
+
+    ! annual fields handed on to the ice sheet model
+    call nc_read(fnm,"ann_smb",    smb%ann_smb)
+    call nc_read(fnm,"ann_prc",    smb%ann_prc)
+    call nc_read(fnm,"ann_evp",    smb%ann_evp)
+    call nc_read(fnm,"ann_runoff", smb%ann_runoff)
+    call nc_read(fnm,"t_ground",   smb%t_ground)
+    call nc_read(fnm,"z_sur_std",  smb%z_sur_std)
+    call nc_read(fnm,"dTvar_ann",  smb%dTvar_ann)
+
+    ! fields handed on to the coupler, on the coupler grid
+    call nc_read(fnm,"alb_vis_dir_cmn", smb%alb_vis_dir_cmn)
+    call nc_read(fnm,"alb_vis_dif_cmn", smb%alb_vis_dif_cmn)
+    call nc_read(fnm,"alb_nir_dir_cmn", smb%alb_nir_dir_cmn)
+    call nc_read(fnm,"alb_nir_dif_cmn", smb%alb_nir_dif_cmn)
+    call nc_read(fnm,"runoff_ice_cmn",  smb%runoff_ice_cmn)
+    call nc_read(fnm,"melt_ice_cmn",    smb%melt_ice_cmn)
 
 
     return

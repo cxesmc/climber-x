@@ -27,7 +27,6 @@ module restore_salinity_mod
 
   use precision, only : wp
   use ocn_grid
-  use ocn_params, only : saln0_const
 
   implicit none
 
@@ -40,11 +39,12 @@ contains
   !   Subroutine :  r e s t o r e _ s a l i n i t y
   !   Purpose    :  restore global salinity to avoid drifts
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine restore_salinity(sal)
+  subroutine restore_salinity(saln0, sal)
 
     implicit none
 
-    real(wp), dimension(:,:,:) :: sal
+    real(wp), intent(in) :: saln0                  ! psu, reference global mean salinity (ocn%saln0, set according to i_saln0)
+    real(wp), dimension(:,:,:), intent(inout) :: sal
 
     integer :: i, j, k
     real(wp) :: sglob, scorr
@@ -62,7 +62,7 @@ contains
 
     sglob = sglob/ocn_vol_tot
 
-    scorr = saln0_const - sglob
+    scorr = saln0 - sglob
 
 !      if (KSEM.ne.2) GLOB_SAL=34.7
 !      GLOB_SAL=34.7+35.*(0.9*TOI_VOL/OVOL)  ! account for ice sheet volume (ocean volume)
@@ -71,7 +71,7 @@ contains
     do k=1,maxk
        do j=1,maxj
           do i=1,maxi
-             sal(i,j,k) = sal(i,j,k) + scorr
+             if (ocn_vol(i,j,k).gt.0._wp) sal(i,j,k) = sal(i,j,k) + scorr   ! ocean cells only
           enddo
        enddo
     enddo

@@ -43,7 +43,7 @@ contains
   !   Subroutine :  p h e n o l o g y
   !   Purpose    :  compute leaf area index, from LPJ
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine phenology(frac_surf,f_veg,t2m,t2m_min_mon,gdd5_temp,gdd5,gdd,phen_acc,phen,gamma_leaf, &
+  subroutine phenology(frac_surf,f_veg,t2m,t2m_min_mon,gdd5_temp,gdd5,gdd,phen_acc,phen,gamma_leaf,f_deciduous_pft, &
                       lai,lai_bal)
 
     implicit none
@@ -52,13 +52,12 @@ contains
     real(wp), dimension(:), intent(in) :: t2m, frac_surf
     real(wp), dimension(:), intent(in) :: lai_bal
     real(wp), intent(inout) :: gdd5_temp, gdd5
-    real(wp), dimension(:), intent(inout) :: gdd, phen_acc, phen, gamma_leaf
+    real(wp), dimension(:), intent(inout) :: gdd, phen_acc, phen, gamma_leaf, f_deciduous_pft
     real(wp), dimension(:), intent(inout) :: lai
 
     integer :: n
-    real(wp) :: lai_old, t2m_veg, f_deciduous, f_deciduous_T, f_deciduous_gdd5
+    real(wp) :: lai_old, t2m_veg, f_deciduous
     real(wp), parameter :: dT_dec = 5._wp ! degC
-    real(wp), parameter :: dgdd5_dec = 200._wp 
     real(wp), parameter :: phen_max  = 250._wp !210._wp
     real(wp), parameter :: phen_min  = 10._wp
 
@@ -80,10 +79,8 @@ contains
           gdd(n) = gdd(n) + (t2m(n)-T0-pft_par%t_base_phen(n)) * dt_day
         endif
 
-        ! factor for smooth transition between evergreen and deciduous
-        f_deciduous_T = min(1._wp,max(0._wp,1._wp-1._wp/(2._wp*dT_dec)*(t2m_min_mon-T0-pft_par%t_cmon_phen(n)+dT_dec)))
-        f_deciduous_gdd5 = min(1._wp,max(0._wp,1._wp-1._wp/(2._wp*dgdd5_dec)*(gdd5-pft_par%gdd5_phen(n)+dgdd5_dec)))
-        f_deciduous = max(f_deciduous_T,f_deciduous_gdd5)
+        ! deciduous fraction from the coldest month temperature only (smooth transition over +-dT_dec)
+        f_deciduous = min(1._wp,max(0._wp,1._wp-1._wp/(2._wp*dT_dec)*(t2m_min_mon-T0-pft_par%t_cmon_phen(n)+dT_dec)))
 
         ! deciduous
         if (f_deciduous.gt.0._wp) then
@@ -120,6 +117,9 @@ contains
         lai(n) = (f_deciduous*phen(n)+(1._wp-f_deciduous)) * lai_bal(n) 
 
         gamma_leaf(n) = f_deciduous*1._wp/sec_year + (1._wp-f_deciduous)*pft_par%gamma_leaf(n)
+
+        ! save deciduous fraction, used for the specific leaf area of trees
+        f_deciduous_pft(n) = f_deciduous
         
       enddo
 
@@ -213,7 +213,7 @@ contains
   !   Subroutine :  d y n v e g _ p a r
   !   Purpose    :  parameters for dynamic vegetation model
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine dynveg_par(disturbance,t2m_min_mon,gdd5,veg_c_above,f_veg,f_peat,pft_frac, &
+  subroutine dynveg_par(disturbance,t2m_min_mon,gdd5,theta_w,root_frac,veg_c_above,f_veg,f_peat,pft_frac, &
       litter_c,litter_c_peat,lai_bal,mcwd,mcwd_clim, &
       theta_fire_cum,gamma_dist_cum,gamma_fire_cum,fuel,f_fire_fuel,f_fire_cwd)
 
@@ -222,6 +222,8 @@ contains
     real(wp), dimension(:), intent(in) :: disturbance
     real(wp), intent(in) :: t2m_min_mon
     real(wp), intent(in) :: gdd5
+    real(wp), dimension(:), intent(in) :: theta_w
+    real(wp), dimension(:,:), intent(in) :: root_frac
     real(wp), intent(in) :: veg_c_above
     real(wp), intent(in) :: f_veg
     real(wp), intent(in) :: f_peat
@@ -256,7 +258,13 @@ contains
     do n=1,npft
 
       ! increased disturbance rate if outside bioclimatic limit
-      lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. (t2m_min_mon-T0).le.pft_par%t_cmon_max(n) .and. gdd5.ge.pft_par%gdd5_min(n)
+      if (veg_par%i_bio_lim.eq.1) then
+        ! only the frost and soil wetness limits kill, t_cmon_max and gdd5_min act on establishment in dyn_veg
+        lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. sum(theta_w(:)*root_frac(:,n)).le.pft_par%theta_w_max(n)
+      else
+        lim_bio = (t2m_min_mon-T0).ge.pft_par%t_cmon_min(n) .and. (t2m_min_mon-T0).le.pft_par%t_cmon_max(n) .and. gdd5.ge.pft_par%gdd5_min(n) &
+          .and. sum(theta_w(:)*root_frac(:,n)).le.pft_par%theta_w_max(n)
+      endif
       if (.not.lim_bio) then
         fac_lim_bio = 100._wp
       else

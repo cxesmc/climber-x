@@ -29,7 +29,7 @@ module lnd_params
   use ncio
   use timer, only : dt_lnd, nmon_year, nday_year, sec_year, sec_day
   use control, only : out_dir
-  use lnd_grid, only : nx, ny, npft, nl, nsurf, z, z_int, lat
+  use lnd_grid, only : nx, ny, npft, ntrees, ngrass, nshrub, nl, nsurf, z, z_int, lat
   use lnd_grid, only : flag_tree, flag_grass, flag_shrub
   use wiso_params, only : l_wiso
 
@@ -47,6 +47,8 @@ module lnd_params
   character (len=256) :: lnd_par_file
   logical :: write_surf, write_surf_n, write_carbon, write_soil, write_soil_par, write_lake, write_cons, l_daily_output
 
+  character (len=256) :: cti_file
+
   integer :: i_init_veg
   logical :: l_dynveg
   character (len=256) :: pft_fix_file
@@ -58,6 +60,7 @@ module lnd_params
   logical :: l_diurnal_cycle
   logical :: l_neutral
   real(wp) :: sw_par_frac    ! fraction of SW down radiation which is PAR
+  real(wp) :: O2       ! O2 concentration in air (%)
   integer :: i_ci
   integer :: i_beta
   integer :: i_vcmax
@@ -66,6 +69,7 @@ module lnd_params
   real(wp) :: c_racan_1
   real(wp) :: c_racan_2
   integer :: i_roots
+  integer :: i_photodrought ! soil-moisture limiting factor on photosynthesis 0: original PALADYN formulation, 1: PFT dependent following White 2020 Paleo-BGC
 
   character (len=256) :: lithology_uhh_file
   character (len=256) :: lithology_gemco2_file
@@ -86,6 +90,7 @@ module lnd_params
   ! hydrology parameters
   type hydro_par_type
     integer :: i_hydro_par
+    logical :: l_uniform_fwet_params
     logical :: l_dew 
     logical :: l_prc_intercept
     logical :: l_runoff_icemelt
@@ -104,11 +109,14 @@ module lnd_params
     real(wp) :: can_max_w      ! kg/m2, canopy interception capacity parameter Verseghy 1991
     real(wp) :: can_max_s      ! kg/m2, canopy interception capacity parameter for snow
     real(wp) :: tau_w       ! s, removal time scale of water from canopy
-    real(wp) :: tau_s       ! s, removal time scale of snow from canopy
+    real(wp) :: tau_s_wet   ! s, removal time scale of snow from canopy when T>0°C
+    real(wp) :: tau_s_dry   ! s, removal time scale of snow from canopy when T<0°C
     real(wp) :: f_ice_perch   ! ice fraction of the pore space defining the frost table
     real(wp) :: f_drain_perch ! 1/m, TOPMODEL transmissivity decay factor of the perched zone
     real(wp) :: cti_min
     real(wp) :: cti_mean_crit
+    real(wp) :: cti_mean_u
+    real(wp) :: cti_cdf_u(15)
   end type
   type(hydro_par_type) :: hydro_par
 
@@ -129,6 +137,7 @@ module lnd_params
     real(wp) :: alb_snow_nir_dif_new = 0.65_wp
     real(wp) :: snow_grain_fresh
     real(wp) :: snow_grain_old
+    real(wp) :: tau_snow_grain
     real(wp) :: f_age_t 
     real(wp) :: snow_0
     real(wp) :: snow_1
@@ -203,7 +212,7 @@ module lnd_params
   ! soil parameters
   type soil_par_type
     integer :: soil_texture
-    logical :: uniform_porosity, uniform_soil_par_therm, uniform_soil_par_hydro
+    logical :: uniform_porosity, uniform_soil_par_therm, uniform_soil_par_hydro, uniform_soil_par_alb, uniform_soil_par_alb_polar
     logical :: constant_porosity, constant_soil_par_therm, constant_soil_par_hydro
     real(wp) :: cap_s = 2.3d6   ! J/m3/K, volumetric heat capacity of soil
     real(wp) :: theta_sat_u
@@ -213,6 +222,10 @@ module lnd_params
     real(wp) :: lambda_dry_u
     real(wp) :: k_sat_u
     real(wp) :: psi_sat_u
+    real(wp) :: alb_bare_vis_u
+    real(wp) :: alb_bare_nir_u
+    real(wp) :: alb_bare_vis_polar
+    real(wp) :: alb_bare_nir_polar
     integer :: b_u
     integer :: k_exp_u
   end type
@@ -253,10 +266,14 @@ module lnd_params
     real(wp) :: delta_lai_conv  !! critical LAI difference for convergence in iterative solver
     logical :: lroot_frac   !! adjust vertical root distribution so that all roots in active layer?
     real(wp) :: gamma_phen  !! leaf senescenece rate [1/s]
+    logical :: l_sla_dec    !! blend specific leaf area of trees and shrubs between evergreen and deciduous with f_deciduous?
+    real(wp) :: c_sla_dec   !! ratio of deciduous to evergreen specific leaf area of trees and shrubs []
     real(wp) :: gamma_luc   !! disturbance rate for land use change [1/s]
     real(wp) :: gamma_ice   !! disturbance rate from ice sheets [1/s]
     real(wp) :: z_veg_std_crit !! critical sub-grid topography standard deviation for disturbance rate from ice sheets [m]
     integer :: i_fire      !! fire disturbance parameterisations
+    integer :: i_bio_lim   !! bioclimatic limits: 0 = all limits as x100 disturbance, 1 = t_cmon_min survival, t_cmon_max/gdd5_min establishment only, + carbon starvation mortality
+    real(wp) :: gamma_cb_max !! maximum carbon starvation mortality rate (i_bio_lim=1) [1/s]
     real(wp) :: tau_fire    !! fire disturbance time scale [yr]
     real(wp) :: theta_fire_crit !! critical soil moisture for fire, Thonicke 2001 ~0.4 for relative soil moisture [m3/m3]    
     real(wp) :: cveg_fire_low  = 0.2_wp   !! value of aboveground biomass below which no fire [kgC/m2]
@@ -285,63 +302,68 @@ module lnd_params
   ! pft specific parameters
   type pft_par_type                                                   !  BL    NL    C3    C4    SH
     ! root distribution parameters
-    real(wp), dimension(npft) :: root_jules            = (/ 3._wp , 1._wp , 0.5_wp , 0.5_wp , 0.5_wp /)  ! JULES, Clark 2011
-    real(wp), dimension(npft) :: root_jackson          = (/ 0.965_wp , 0.95_wp , 0.95_wp , 0.95_wp , 0.97_wp /) ! beta factor in root distribution from Jackson 1996
-    real(wp), dimension(npft) :: root_clm1             = (/ 6.5_wp, 7._wp, 11._wp, 11._wp, 7._wp /) ! CLM root parameters from Zeng 2001
-    real(wp), dimension(npft) :: root_clm2             = (/ 1.5_wp, 2._wp, 2._wp , 2._wp , 1.5_wp/) ! CLM root parameters from Zeng 2001
+    real(wp), dimension(npft) :: root_jules            != (/ 3._wp , 1._wp , 0.5_wp , 0.5_wp , 0.5_wp /)  ! JULES, Clark 2011
+    real(wp), dimension(npft) :: root_jackson          != (/ 0.965_wp , 0.95_wp , 0.95_wp , 0.95_wp , 0.97_wp /) ! beta factor in root distribution from Jackson 1996
+    real(wp), dimension(npft) :: root_clm1             != (/ 6.5_wp, 7._wp, 11._wp, 11._wp, 7._wp /) ! CLM root parameters from Zeng 2001
+    real(wp), dimension(npft) :: root_clm2             != (/ 1.5_wp, 2._wp, 2._wp , 2._wp , 1.5_wp/) ! CLM root parameters from Zeng 2001
     real(wp), allocatable, dimension(:,:) :: root_frac     ! (nl,npft)
     ! aboveground litter input vertical distribution
     real(wp), allocatable, dimension(:) :: litter_in_frac  ! (nl)
     ! PFT albedo values from Houldcroft 2009, derived from MODIS for JULES, modified
-    real(wp), dimension(npft) :: alb_can_vis_dir = (/ 0.04_wp, 0.04_wp, 0.04_wp, 0.03_wp, 0.04_wp/) 
-    real(wp), dimension(npft) :: alb_can_vis_dif = (/ 0.05_wp, 0.05_wp, 0.05_wp, 0.04_wp, 0.05_wp/)
-    real(wp), dimension(npft) :: alb_can_nir_dir = (/ 0.26_wp, 0.23_wp, 0.27_wp, 0.24_wp, 0.23_wp/)
-    real(wp), dimension(npft) :: alb_can_nir_dif = (/ 0.28_wp, 0.25_wp, 0.31_wp, 0.28_wp, 0.25_wp/)
+    real(wp), dimension(npft) :: alb_can_vis_dir != (/ 0.04_wp, 0.04_wp, 0.04_wp, 0.03_wp, 0.04_wp/) 
+    real(wp), dimension(npft) :: alb_can_vis_dif != (/ 0.05_wp, 0.05_wp, 0.05_wp, 0.04_wp, 0.05_wp/)
+    real(wp), dimension(npft) :: alb_can_nir_dir != (/ 0.26_wp, 0.23_wp, 0.27_wp, 0.24_wp, 0.23_wp/)
+    real(wp), dimension(npft) :: alb_can_nir_dif != (/ 0.28_wp, 0.25_wp, 0.31_wp, 0.28_wp, 0.25_wp/)
     ! snow-covered PFT albedo values for diffuse radiation (used also for direct beam) from MODIS, Moody 2007, modified
-    real(wp), dimension(npft) :: alb_can_vis_dir_snow = (/ 0.45_wp, 0.4_wp, 0.70_wp, 0.70_wp, 0.6_wp/)
-    real(wp), dimension(npft) :: alb_can_vis_dif_snow = (/ 0.45_wp, 0.4_wp, 0.70_wp, 0.70_wp, 0.6_wp/)
-    real(wp), dimension(npft) :: alb_can_nir_dir_snow = (/ 0.35_wp, 0.3_wp, 0.48_wp, 0.48_wp, 0.4_wp/)
-    real(wp), dimension(npft) :: alb_can_nir_dif_snow = (/ 0.35_wp, 0.3_wp, 0.48_wp, 0.48_wp, 0.4_wp/)
+    real(wp), dimension(npft) :: alb_can_vis_dir_snow != (/ 0.45_wp, 0.4_wp, 0.70_wp, 0.70_wp, 0.6_wp/)
+    real(wp), dimension(npft) :: alb_can_vis_dif_snow != (/ 0.45_wp, 0.4_wp, 0.70_wp, 0.70_wp, 0.6_wp/)
+    real(wp), dimension(npft) :: alb_can_nir_dir_snow != (/ 0.35_wp, 0.3_wp, 0.48_wp, 0.48_wp, 0.4_wp/)
+    real(wp), dimension(npft) :: alb_can_nir_dif_snow != (/ 0.35_wp, 0.3_wp, 0.48_wp, 0.48_wp, 0.4_wp/)
     ! PFT-specific background albedo (representing litter etc...), e.g. Vamborg 2010, Stärz 2016
     real(wp), dimension(npft) :: alb_bg_vis = (/ 0.1_wp, 0.1_wp, 0.1_wp, 0.1_wp, 0.1_wp/)
     real(wp), dimension(npft) :: alb_bg_nir = (/ 0.15_wp, 0.15_wp, 0.15_wp, 0.15_wp, 0.15_wp/)
     ! phenology parameters
-    real(wp), dimension(npft) :: gdd5_phen   ! K, threshold growing degree above 5 degC for decidous
     real(wp), dimension(npft) :: t_base_phen != (/ 5.0_wp , 2.0_wp , 0.0_wp , 5.0_wp , 2.0_wp /) ! degC,base temperature for phenology
     real(wp), dimension(npft) :: t_cmon_phen != (/ 5.0_wp ,-30._wp, 0.0_wp , 0.0_wp , -35._wp /) ! degC, threshold temperature for decidous
-    real(wp), dimension(npft) :: ramp        = (/ 300._wp , 200._wp , 50._wp , 100._wp , 100._wp /) ! LPJ, gdd when full leaf
+    real(wp), dimension(npft) :: ramp        != (/ 300._wp , 200._wp , 50._wp , 100._wp , 100._wp /) ! LPJ, gdd when full leaf
     ! bioclimatic limits
     real(wp), dimension(npft) :: t_cmon_min != (/ -17._wp ,-999._wp, -999._wp , 15.5_wp , -999.0_wp /) ! °C, minimum coldest month temperature, LPJ
     real(wp), dimension(npft) :: t_cmon_max != (/ 999._wp ,-5._wp, 15.5_wp , 999._wp , 999.0_wp /) ! °C, maximum coldest month temperature, LJ
-    real(wp), dimension(npft) :: gdd5_min   = (/ 1200._wp , 350._wp , 0._wp , 0._wp , 0._wp /) ! minimum gdd(5°C) for establishment, LJ
+    real(wp), dimension(npft) :: gdd5_min  ! = (/ 1200._wp , 350._wp , 0._wp , 0._wp , 0._wp /) ! minimum gdd(5°C) for establishment, LJ
+    real(wp), dimension(npft) :: theta_w_max ! m^3/m^3, maximum soil water content for establishment
     ! photosynthesis parameters
-    integer, dimension(npft)          :: i_c4                  = (/ 0   , 0   , 0   , 1   , 0   /) 
-    real(wp), dimension(npft) :: t_co2_low             = (/-4.0_wp , -4.0_wp, -4.0_wp,  6.0_wp, -4.0_wp/)
-    real(wp), dimension(npft) :: t_co2_high            = (/55.0_wp , 42.0_wp, 45.0_wp, 55.0_wp, 40.0_wp/)
-    real(wp), dimension(npft) :: t_photos_low          = (/20.0_wp , 15.0_wp, 10.0_wp, 20.0_wp, 10.0_wp/)
-    real(wp), dimension(npft) :: t_photos_high         = (/30.0_wp , 30.0_wp, 30.0_wp, 45.0_wp, 30.0_wp/) !! high temperature for photosynthesis
-    real(wp), dimension(npft) :: g_min = (/0.5_wp,0.3_wp, 0.5_wp,0.5_wp,0.5_wp/) !! minimum stomatal conductance [mm/s]
-    real(wp), dimension(npft) :: g1    = (/4._wp,2.3_wp,3._wp,1.6_wp,4.2_wp/)  !! parameter in optimal stomatal conductance model, Lin2015 []
+    integer, dimension(npft)          :: i_c4!                  = (/ 0   , 0   , 0   , 1   , 0   /) 
+    real(wp), dimension(npft) :: t_co2_low             != (/-4.0_wp , -4.0_wp, -4.0_wp,  6.0_wp, -4.0_wp/)
+    real(wp), dimension(npft) :: t_co2_high            != (/55.0_wp , 42.0_wp, 45.0_wp, 55.0_wp, 40.0_wp/)
+    real(wp), dimension(npft) :: t_photos_low          != (/20.0_wp , 15.0_wp, 10.0_wp, 20.0_wp, 10.0_wp/)
+    real(wp), dimension(npft) :: t_photos_high         != (/30.0_wp , 30.0_wp, 30.0_wp, 45.0_wp, 30.0_wp/) !! high temperature for photosynthesis
+    real(wp), dimension(npft) :: g_min != (/0.5_wp,0.3_wp, 0.5_wp,0.5_wp,0.5_wp/) !! minimum stomatal conductance [mm/s]
+    real(wp), dimension(npft) :: g1    != (/4._wp,2.3_wp,3._wp,1.6_wp,4.2_wp/)  !! parameter in optimal stomatal conductance model, Lin2015 []
     !real(wp), dimension(npft) :: beta  = (/200._wp,140._wp,180._wp,100._wp,220._wp/)  !! parameter in least cost optimality model
-    real(wp), dimension(npft) :: beta  = (/150._wp,150._wp,150._wp,150._wp,150._wp/)  !! parameter in least cost optimality model, Lavergne 2020 []
+    real(wp), dimension(npft) :: beta  != (/150._wp,150._wp,150._wp,150._wp,150._wp/)  !! parameter in least cost optimality model, Lavergne 2020 []
     real(wp), dimension(npft) :: photos_k1, photos_k2, photos_k3
-    real(wp), dimension(npft) :: flnr = (/0.08,0.06,0.15,0.09,0.08/)  !!  CLM 4.5, Table 8.1 [gNinRub/gN]
+    real(wp), dimension(npft) :: flnr != (/0.08,0.06,0.15,0.09,0.08/)  !!  CLM 4.5, Table 8.1 [gNinRub/gN]
+    real(wp), dimension(npft) :: cn_ratio != (/25._wp,25._wp,25._wp,25._wp,25._wp/) !! carbon to nitrogen ratio in leaves [gC/gN]
     ! vegetation dynamics parameters
-    real(wp), dimension(npft) :: gamma_leaf = (/0.7_wp,0.3_wp,1._wp,2._wp,0.5_wp/)/sec_year !! leaf turnover rate [1/s]
-    real(wp), dimension(npft) :: gamma_root = (/0.15_wp, 0.15_wp, 0.3_wp, 0.5_wp, 0.3_wp/)/sec_year !! root turnover rate from Gill 2000 [1/s]
-    real(wp), dimension(npft) :: gamma_stem = (/0.005_wp,0.005_wp,0.1_wp,0.1_wp,0.1_wp/)/sec_year !! stem turnover rate [1/s]
+    real(wp), dimension(npft) :: gamma_leaf != (/0.7_wp,0.3_wp,1._wp,2._wp,0.5_wp/)/sec_year !! leaf turnover rate [1/s]
+    real(wp), dimension(npft) :: gamma_root != (/0.15_wp, 0.15_wp, 0.3_wp, 0.5_wp, 0.3_wp/)/sec_year !! root turnover rate from Gill 2000 [1/s]
+    real(wp), dimension(npft) :: gamma_stem != (/0.005_wp,0.005_wp,0.1_wp,0.1_wp,0.1_wp/)/sec_year !! stem turnover rate [1/s]
     real(wp), dimension(npft) :: gamma_dist_min  !! minimum disturbance rate [1/s]
     real(wp), dimension(npft) :: mort_fire   !! fire disturbance mortality [1]
     real(wp), dimension(npft) :: lai_min !! minimum leaf area index [m2/m2]
     real(wp), dimension(npft) :: lai_max !! maximum leaf area index [m2/m2]
     real(wp), dimension(npft) :: sla    !! specific leaf area, TRY 2011 [m2/(kg dry leaf) * (kg dry leaf)/kgC = m2/kgC]
     !real(wp), dimension(npft) :: awl = (/2._wp,2._wp,0.01_wp,0.01_wp,0.5_wp/) !! allometric coefficient, modified from Cox 2001 to account for bwl=1 [kgC/m2,]
-    real(wp), dimension(npft) :: awl = (/0.65_wp,0.65_wp,0.005_wp,0.005_wp,0.3_wp/) !! allometric coefficient, Cox 2001 for bwl=5/3 [kgC/m2,]
+    real(wp), dimension(npft) :: awl != (/0.65_wp,0.65_wp,0.005_wp,0.005_wp,0.3_wp/) !! allometric coefficient, Cox 2001 for bwl=5/3 [kgC/m2,]
     real(wp) :: bwl = 5._wp/3._wp !! allometric coefficient, Cox 2001, bwl=5/3 
-    real(wp), dimension(npft) :: aws = (/10._wp,10._wp,1._wp,1._wp,5._wp/) !! ratio of total to respiring stem carbon, Cox 2001 []
-    real(wp), dimension(npft) :: awh = (/3.5_wp,6._wp,0.15_wp,0.17_wp,1._wp/) !! factor relating plant height to balanced LAI, derived from fitting TRY plant heights to LAI []
+    real(wp), dimension(npft) :: aws != (/10._wp,10._wp,1._wp,1._wp,5._wp/) !! ratio of total to respiring stem carbon, Cox 2001 []
+    real(wp), dimension(npft) :: awh != (/3.5_wp,6._wp,0.15_wp,0.17_wp,1._wp/) !! factor relating plant height to balanced LAI, derived from fitting TRY plant heights to LAI []
     real(wp), dimension(npft) :: hveg_z0_scale
-
+    real(wp), dimension(npft) :: kl_min ! minimum leave conductance White 2020 Paleo-BGC [mol/(s m2 Pa)]
+    real(wp), dimension(npft) :: kl_max ! maximum leave conductance White 2020 Paleo-BGC [mol/(s m2 Pa)]
+    real(wp), dimension(npft) :: psi_c ! cavitation water potential (Matthaeus 2022 Stems matter) [Pa]
+    
+    
   end type
   type(pft_par_type) :: pft_par
 
@@ -541,45 +563,78 @@ contains
   pft_par%photos_k3 = log(0.99_wp/0.01_wp) / (pft_par%t_co2_high - pft_par%t_photos_high)
 
   ! bare soil/desert albedo
-  call nc_read( trim(lnd_par_file), "a_vis",surf_par%alb_bare_vis )
-  call nc_read( trim(lnd_par_file), "a_nir",surf_par%alb_bare_nir )
-  ! set to constant value in mid- to high latitudes (poleward of 50°)
-  do i=1,nx
-    do j=1,ny
-      if (abs(lat(j)).gt.50._wp) then
-        surf_par%alb_bare_vis(i,j) = 0.2_wp
-        surf_par%alb_bare_nir(i,j) = 0.2_wp
-      endif
-    enddo
-  enddo
+  if(soil_par%uniform_soil_par_alb) then
+     surf_par%alb_bare_vis = soil_par%alb_bare_vis_u
+     surf_par%alb_bare_nir = soil_par%alb_bare_nir_u
+  else
+     call nc_read( trim(lnd_par_file), "a_vis",surf_par%alb_bare_vis )
+     call nc_read( trim(lnd_par_file), "a_nir",surf_par%alb_bare_nir )
+  endif
 
-  ! soil texture
-  if( soil_par%soil_texture .eq. 1 ) then
-    call nc_read( trim(lnd_par_file), "fclay_hwsd",frac_clay )
-    call nc_read( trim(lnd_par_file), "fsand_hwsd",frac_sand )
-    elseif( soil_par%soil_texture .eq. 2 ) then
-    call nc_read( trim(lnd_par_file), "fclay_gsde",frac_clay )
-    call nc_read( trim(lnd_par_file), "fsand_gsde",frac_sand )
+  if(soil_par%uniform_soil_par_alb_polar) then
+     ! set to constant value in mid- to high latitudes (poleward of 50°)
+     do i=1,nx
+        do j=1,ny
+           if (abs(lat(j)).gt.50._wp) then
+              surf_par%alb_bare_vis(i,j) = soil_par%alb_bare_vis_polar
+              surf_par%alb_bare_nir(i,j) = soil_par%alb_bare_nir_polar
+           endif
+        enddo
+     enddo
+  endif
+
+  ! load spatially resolved soil params only if at least one of the uniform flags is false
+  if (.not. (soil_par%uniform_porosity .and. soil_par%uniform_soil_par_therm .and. soil_par%uniform_soil_par_hydro)) then
+     ! soil texture
+     if( soil_par%soil_texture .eq. 1 ) then
+        call nc_read( trim(lnd_par_file), "fclay_hwsd",frac_clay )
+        call nc_read( trim(lnd_par_file), "fsand_hwsd",frac_sand )
+     elseif( soil_par%soil_texture .eq. 2 ) then
+        call nc_read( trim(lnd_par_file), "fclay_gsde",frac_clay )
+        call nc_read( trim(lnd_par_file), "fsand_gsde",frac_sand )
+     endif
   endif
   
   ! mineral soil characteristics
-  mineral%theta_sat = 0.489_wp-0.00126_wp*frac_sand
-  mineral%lambda_s = (8.80_wp*frac_sand+2.92_wp*frac_clay)/(frac_sand+frac_clay)
-  bulk_den = 2700.0_wp*(1.0_wp-mineral%theta_sat)
-  mineral%lambda_dry = (0.135_wp*bulk_den+64.7_wp)/(2700.0_wp-0.947_wp*bulk_den)
-  mineral%heatcap = (2.128_wp*frac_sand+2.385_wp*frac_clay)/(frac_sand+frac_clay)*1.0d6
-  mineral%psi_sat = (-10.0_wp*10**(1.88_wp-0.0131_wp*frac_sand)) *1.d-3  ! m
-  mineral%k_sat = 0.0070556_wp*10**(-0.884_wp+0.0153_wp*frac_sand)  ! kg/m2/s
-  mineral%Bi = 2.91_wp+0.159_wp*frac_clay
+  if (soil_par%uniform_porosity) then
+     mineral%theta_sat = soil_par%theta_sat_u
+  else
+     mineral%theta_sat = 0.489_wp-0.00126_wp*frac_sand
+  endif
+  if (soil_par%uniform_soil_par_therm) then
+     mineral%lambda_s = soil_par%lambda_s_u
+     mineral%lambda_dry = soil_par%lambda_dry_u
+  else
+     mineral%lambda_s = (8.80_wp*frac_sand+2.92_wp*frac_clay)/(frac_sand+frac_clay)
+     bulk_den = 2700.0_wp*(1.0_wp-mineral%theta_sat)
+     mineral%lambda_dry = (0.135_wp*bulk_den+64.7_wp)/(2700.0_wp-0.947_wp*bulk_den)
+     mineral%heatcap = (2.128_wp*frac_sand+2.385_wp*frac_clay)/(frac_sand+frac_clay)*1.0d6 ! this seems to be unused
+  endif
+  if (soil_par%uniform_soil_par_hydro) then
+     mineral%psi_sat = soil_par%psi_sat_u
+     mineral%k_sat = soil_par%k_sat_u
+     mineral%Bi = soil_par%b_u
+  else
+     mineral%psi_sat = (-10.0_wp*10**(1.88_wp-0.0131_wp*frac_sand)) *1.d-3  ! m
+     mineral%k_sat = 0.0070556_wp*10**(-0.884_wp+0.0153_wp*frac_sand)  ! kg/m2/s
+     mineral%Bi = 2.91_wp+0.159_wp*frac_clay
+  endif
 
-  ! read topmodel parameters
-  call nc_read('input/cti_5x5.nc', "cti_mean",topmodel%cti_mean)
-  do i=1,15
-    call nc_read('input/cti_5x5.nc', "cti_cdf",topmodel%cti_cdf(i),start=[1,1,i],count=[nx,ny,1])
-  enddo
-
-  !call nc_read( "input/fmax_5x5.nc", "fmax",clm_fmax )
-
+  if (hydro_par%l_uniform_fwet_params) then
+     do i=1,nx
+        do j=1,ny       
+           topmodel(i,j)%cti_mean = hydro_par%cti_mean_u
+           topmodel(i,j)%cti_cdf = hydro_par%cti_cdf_u
+        enddo   
+     enddo
+  else
+     ! read topmodel parameters
+     call nc_read('input/cti_5x5.nc', "cti_mean",topmodel%cti_mean)
+     do i=1,15
+        call nc_read('input/cti_5x5.nc', "cti_cdf",topmodel%cti_cdf(i),start=[1,1,i],count=[nx,ny,1])
+     enddo
+  endif
+  
   ! lithologies
 
   if (i_weathering.eq.1) then
@@ -683,7 +738,6 @@ subroutine lnd_par_load
     implicit none 
 
     integer :: n
-    real(wp) :: sla_nl, sla_bl, sla_c3, sla_c4, sla_sh
     real(wp) :: gamma_dist_tree, gamma_dist_grass, gamma_dist_shrub
     real(wp) :: alb_ice
     real(wp) :: alpha_int_w_tree, alpha_int_w_grass
@@ -705,6 +759,7 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","dt_day_veg",dt_day_veg)
     call nml_read(filename,"lnd_par","dt_day_carb",dt_day_carb)
     call nml_read(filename,"lnd_par","lnd_par_file",lnd_par_file)
+    call nml_read(filename,"lnd_par","cti_file",cti_file)
 
     call nml_read(filename,"lnd_par","l_diurnal_cycle" ,l_diurnal_cycle )
     call nml_read(filename,"lnd_par","l_neutral",l_neutral)
@@ -735,6 +790,7 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","l_snow_dust",snow_par%l_snow_dust)
     call nml_read(filename,"lnd_par","snow_grain_fresh" ,snow_par%snow_grain_fresh )
     call nml_read(filename,"lnd_par","snow_grain_old" ,snow_par%snow_grain_old )
+    call nml_read(filename,"lnd_par","tau_snow_grain" ,snow_par%tau_snow_grain )
     call nml_read(filename,"lnd_par","f_age_t" ,snow_par%f_age_t)
     call nml_read(filename,"lnd_par","snow_0" ,snow_par%snow_0 )
     snow_par%snow_0 = snow_par%snow_0/sec_day
@@ -763,6 +819,7 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","z_wtab_max",hydro_par%z_wtab_max)
     call nml_read(filename,"lnd_par","f_drain",hydro_par%f_drain)
     call nml_read(filename,"lnd_par","kappa_max",hydro_par%kappa_max)
+    call nml_read(filename,"lnd_par","l_uniform_fwet_params",hydro_par%l_uniform_fwet_params)
     call nml_read(filename,"lnd_par","theta_crit_evp",hydro_par%theta_crit_evp)
     call nml_read(filename,"lnd_par","p_psi_min",hydro_par%p_psi_min)
     call nml_read(filename,"lnd_par","p_psi_max",hydro_par%p_psi_max)
@@ -770,7 +827,8 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","f_drain_perch",hydro_par%f_drain_perch)
     call nml_read(filename,"lnd_par","cti_min",hydro_par%cti_min)
     call nml_read(filename,"lnd_par","cti_mean_crit",hydro_par%cti_mean_crit)
-
+    call nml_read(filename,"lnd_par","cti_mean_u",hydro_par%cti_mean_u)
+    call nml_read(filename,"lnd_par","cti_cdf_u",hydro_par%cti_cdf_u)
     call nml_read(filename,"lnd_par","alpha_int_w_tree",alpha_int_w_tree)
     call nml_read(filename,"lnd_par","alpha_int_w_grass",alpha_int_w_grass)
     do n=1,npft
@@ -784,9 +842,11 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","can_max_w",hydro_par%can_max_w  )
     call nml_read(filename,"lnd_par","can_max_s",hydro_par%can_max_s  )
     call nml_read(filename,"lnd_par","tau_w",hydro_par%tau_w)
-    call nml_read(filename,"lnd_par","tau_s",hydro_par%tau_s)
+    call nml_read(filename,"lnd_par","tau_s_wet",hydro_par%tau_s_wet)
+    call nml_read(filename,"lnd_par","tau_s_dry",hydro_par%tau_s_dry)
     hydro_par%tau_w = hydro_par%tau_w*sec_day
-    hydro_par%tau_s = hydro_par%tau_s*sec_day
+    hydro_par%tau_s_wet = hydro_par%tau_s_wet*sec_day
+    hydro_par%tau_s_dry = hydro_par%tau_s_dry*sec_day
 
     ! water isotopes master switch (phase 1: passive tracer, land-only)
     call nml_read(filename,"lnd_par","l_wiso",l_wiso)
@@ -807,32 +867,34 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","topo_exp",dust_par%topo_exp)
 
     call nml_read(filename,"lnd_par","sw_par_frac",sw_par_frac)
+    call nml_read(filename,"lnd_par","O2",O2)
 
     call nml_read(filename,"lnd_par","i_ci",i_ci)
     call nml_read(filename,"lnd_par","i_beta",i_beta)
     call nml_read(filename,"lnd_par","i_vcmax",i_vcmax)
     call nml_read(filename,"lnd_par","i_disc",i_disc)
-
-    call nml_read(filename,"lnd_par","sla_bl",sla_bl)
-    call nml_read(filename,"lnd_par","sla_nl",sla_nl)
-    call nml_read(filename,"lnd_par","sla_c3",sla_c3)
-    call nml_read(filename,"lnd_par","sla_c4",sla_c4)
-    call nml_read(filename,"lnd_par","sla_sh",sla_sh)
+    call nml_read(filename,"lnd_par","i_photodrought",i_photodrought)
+    
+    call nml_read(filename,"lnd_par","sla",pft_par%sla)
     ! convert from m2/(kg dry leaf) to m2/kgC
-    pft_par%sla(1) = sla_bl*2._wp
-    pft_par%sla(2) = sla_nl*2._wp
-    pft_par%sla(3) = sla_c3*2._wp
-    pft_par%sla(4) = sla_c4*2._wp
-    pft_par%sla(5) = sla_sh*2._wp
+    do n=1,npft
+       pft_par%sla(n) = pft_par%sla(n)*2._wp
+    end do
+    
     call nml_read(filename,"lnd_par","gamma_dist_tree",gamma_dist_tree)
     call nml_read(filename,"lnd_par","gamma_dist_grass",gamma_dist_grass)
     call nml_read(filename,"lnd_par","gamma_dist_shrub",gamma_dist_shrub)
     ! convert from 1/yr to 1/s
-    pft_par%gamma_dist_min(1) = gamma_dist_tree/sec_year 
-    pft_par%gamma_dist_min(2) = gamma_dist_tree/sec_year
-    pft_par%gamma_dist_min(3) = gamma_dist_grass/sec_year
-    pft_par%gamma_dist_min(4) = gamma_dist_grass/sec_year
-    pft_par%gamma_dist_min(5) = gamma_dist_shrub/sec_year
+    do n=1,ntrees
+       pft_par%gamma_dist_min(n) = gamma_dist_tree/sec_year
+    end do
+    do n=ntrees+1,ntrees+ngrass
+       pft_par%gamma_dist_min(n) = gamma_dist_grass/sec_year
+    end do
+    do n=ntrees+ngrass+1,npft
+       pft_par%gamma_dist_min(n) = gamma_dist_shrub/sec_year
+    end do
+    
     call nml_read(filename,"lnd_par","gamma_luc",veg_par%gamma_luc)
     ! convert from 1/yr to 1/s
     veg_par%gamma_luc = veg_par%gamma_luc/sec_year
@@ -854,16 +916,62 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","lroot_frac",veg_par%lroot_frac)
     call nml_read(filename,"lnd_par","gamma_phen",veg_par%gamma_phen)
     veg_par%gamma_phen = 1._wp/veg_par%gamma_phen / sec_day
-    call nml_read(filename,"lnd_par","gdd5_phen",pft_par%gdd5_phen)
+    call nml_read(filename,"lnd_par","l_sla_dec",veg_par%l_sla_dec)
+    call nml_read(filename,"lnd_par","c_sla_dec",veg_par%c_sla_dec)
     call nml_read(filename,"lnd_par","t_base_phen",pft_par%t_base_phen)
+    call nml_read(filename,"lnd_par","ramp",pft_par%ramp)
     call nml_read(filename,"lnd_par","t_cmon_phen",pft_par%t_cmon_phen)
     call nml_read(filename,"lnd_par","t_cmon_min",pft_par%t_cmon_min)
     call nml_read(filename,"lnd_par","t_cmon_max",pft_par%t_cmon_max)
+    call nml_read(filename,"lnd_par","gdd5_min",pft_par%gdd5_min)
+    call nml_read(filename,"lnd_par","theta_w_max",pft_par%theta_w_max)
+    call nml_read(filename,"lnd_par","t_co2_low",pft_par%t_co2_low)
+    call nml_read(filename,"lnd_par","t_co2_high",pft_par%t_co2_high)
+    call nml_read(filename,"lnd_par","t_photos_low",pft_par%t_photos_low)
+    call nml_read(filename,"lnd_par","t_photos_high",pft_par%t_photos_high)
+
+    call nml_read(filename,"lnd_par","g_min",pft_par%g_min)
+    call nml_read(filename,"lnd_par","g1",pft_par%g1)
+    call nml_read(filename,"lnd_par","beta",pft_par%beta)
+    call nml_read(filename,"lnd_par","flnr",pft_par%flnr)
+    call nml_read(filename,"lnd_par","cn_ratio",pft_par%cn_ratio)
+    call nml_read(filename,"lnd_par","gamma_leaf",pft_par%gamma_leaf)
+    pft_par%gamma_leaf = pft_par%gamma_leaf/sec_year !convert from [1/s] to [1/yr]
+    call nml_read(filename,"lnd_par","gamma_root",pft_par%gamma_root)
+    pft_par%gamma_root = pft_par%gamma_root/sec_year !convert from [1/s] to [1/yr]
+    call nml_read(filename,"lnd_par","gamma_stem",pft_par%gamma_stem)
+    pft_par%gamma_stem = pft_par%gamma_stem/sec_year !convert from [1/s] to [1/yr]
+
+    call nml_read(filename,"lnd_par","alb_can_vis_dir",pft_par%alb_can_vis_dir)
+    call nml_read(filename,"lnd_par","alb_can_vis_dif",pft_par%alb_can_vis_dif)
+    call nml_read(filename,"lnd_par","alb_can_nir_dir",pft_par%alb_can_nir_dir)
+    call nml_read(filename,"lnd_par","alb_can_nir_dif",pft_par%alb_can_nir_dif)
+    call nml_read(filename,"lnd_par","alb_can_vis_dir_snow",pft_par%alb_can_vis_dir_snow)
+    call nml_read(filename,"lnd_par","alb_can_vis_dif_snow",pft_par%alb_can_vis_dif_snow)
+    call nml_read(filename,"lnd_par","alb_can_nir_dir_snow",pft_par%alb_can_nir_dir_snow)
+    call nml_read(filename,"lnd_par","alb_can_nir_dif_snow",pft_par%alb_can_nir_dif_snow)
+
+    call nml_read(filename,"lnd_par","root_jules",pft_par%root_jules)
+    call nml_read(filename,"lnd_par","root_jackson",pft_par%root_jackson)
+    call nml_read(filename,"lnd_par","root_clm1",pft_par%root_clm1)
+    call nml_read(filename,"lnd_par","root_clm2",pft_par%root_clm2)
+    call nml_read(filename,"lnd_par","awl",pft_par%awl)
+    call nml_read(filename,"lnd_par","aws",pft_par%aws)
+    call nml_read(filename,"lnd_par","awh",pft_par%awh)
+    call nml_read(filename,"lnd_par","kl_min",pft_par%kl_min)
+    call nml_read(filename,"lnd_par","kl_max",pft_par%kl_max)
+    call nml_read(filename,"lnd_par","psi_c",pft_par%psi_c)
+    
+
     call nml_read(filename,"lnd_par","hveg_z0_scale",pft_par%hveg_z0_scale)
+    call nml_read(filename,"lnd_par","i_c4",pft_par%i_c4)
     call nml_read(filename,"lnd_par","sai_scale",veg_par%sai_scale)
     call nml_read(filename,"lnd_par","veg_h_min",veg_par%veg_h_min)
     call nml_read(filename,"lnd_par","f_lit_to_ice",veg_par%f_lit_to_ice)
     call nml_read(filename,"lnd_par","i_fire",veg_par%i_fire)
+    call nml_read(filename,"lnd_par","i_bio_lim",veg_par%i_bio_lim)
+    call nml_read(filename,"lnd_par","gamma_cb_max",veg_par%gamma_cb_max)
+    veg_par%gamma_cb_max = veg_par%gamma_cb_max/sec_year
     call nml_read(filename,"lnd_par","tau_fire",veg_par%tau_fire)
     veg_par%tau_fire = veg_par%tau_fire*sec_year
     call nml_read(filename,"lnd_par","theta_fire_crit",veg_par%theta_fire_crit)
@@ -887,19 +995,18 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","uniform_porosity",soil_par%uniform_porosity)
     call nml_read(filename,"lnd_par","uniform_soil_par_hydro",soil_par%uniform_soil_par_hydro)
     call nml_read(filename,"lnd_par","uniform_soil_par_therm",soil_par%uniform_soil_par_therm)
+    call nml_read(filename,"lnd_par","uniform_soil_par_alb",soil_par%uniform_soil_par_alb)
+    call nml_read(filename,"lnd_par","uniform_soil_par_alb_polar",soil_par%uniform_soil_par_alb_polar)
+    
     call nml_read(filename,"lnd_par","constant_porosity",soil_par%constant_porosity)
     call nml_read(filename,"lnd_par","constant_soil_par_hydro",soil_par%constant_soil_par_hydro)
     call nml_read(filename,"lnd_par","constant_soil_par_therm",soil_par%constant_soil_par_therm)
+    
     call nml_read(filename,"lnd_par","k_sat_u",soil_par%k_sat_u)
     soil_par%k_sat_u = soil_par%k_sat_u/sec_day
     call nml_read(filename,"lnd_par","psi_sat_u",soil_par%psi_sat_u)
     call nml_read(filename,"lnd_par","b_u",soil_par%b_u)
     call nml_read(filename,"lnd_par","k_exp_u",soil_par%k_exp_u)
-    ! the exponent of the hydraulic conductivity curve is decoupled from the exponent of the
-    ! retention curve: k_exp_u<0 restores the Clapp-Hornberger/Burdine relation k_exp = 2*b+3,
-    ! a smaller value gives an effective grid-scale conductivity curve flatter than the
-    ! point-scale one (see below)
-    if (soil_par%k_exp_u.lt.0) soil_par%k_exp_u = 2*soil_par%b_u+3
     call nml_read(filename,"lnd_par","theta_sat_u",soil_par%theta_sat_u)
     call nml_read(filename,"lnd_par","theta_field_u",soil_par%theta_field_u)
     call nml_read(filename,"lnd_par","theta_wilt_u",soil_par%theta_wilt_u)
@@ -907,6 +1014,11 @@ subroutine lnd_par_load
     call nml_read(filename,"lnd_par","lambda_s_u",soil_par%lambda_s_u)
     call nml_read(filename,"lnd_par","lambda_dry_u",soil_par%lambda_dry_u)
 
+    call nml_read(filename,"lnd_par","alb_bare_vis_u",soil_par%alb_bare_vis_u)
+    call nml_read(filename,"lnd_par","alb_bare_nir_u",soil_par%alb_bare_nir_u)
+    call nml_read(filename,"lnd_par","alb_bare_vis_polar",soil_par%alb_bare_vis_polar)
+    call nml_read(filename,"lnd_par","alb_bare_nir_polar",soil_par%alb_bare_nir_polar)
+    
     call nml_read(filename,"lnd_par","l_burial",soilc_par%l_burial)
     call nml_read(filename,"lnd_par","heat_soc",soilc_par%heat_soc)
     call nml_read(filename,"lnd_par","f_resp_litter",soilc_par%f_resp_litter)

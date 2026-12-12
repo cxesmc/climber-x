@@ -28,7 +28,7 @@ module lnd_model
     use precision, only : wp
     use constants, only : T0, sigma, rho_w
     use timer, only : doy, year, year_now, sec_day, sec_year, dt_lnd, nday_year, nmon_year
-    use timer, only : time_soy_lnd, time_eoy_lnd, time_eom_lnd
+    use timer, only : time_soy_lnd, time_eoy_lnd, time_som_lnd, time_eom_lnd, mon
     use climber_grid, only : ni, nj, lon, lat, area
     use control, only : out_dir, lnd_restart, restart_in_dir, check_water, in_dir
     use lnd_grid, only : lnd_grid_init
@@ -78,6 +78,7 @@ contains
     real(wp) :: global_burc, global_burc13, global_burc14
     real(wp) :: burc, burc13, burc14
     real(wp) :: lnd_cell_area, weath_carb_glob, weath_sil_glob
+    real(wp) :: area_bur, f_c
 
 
     time_call_veg    = (mod(doy,dt_day_v) .eq. 0)
@@ -211,6 +212,9 @@ contains
          lnd%l0d%Cflx_burial    = (global_burc   - lnd%l0d%burc)   ! kgC/yr
          lnd%l0d%C13flx_burial  = (global_burc13 - lnd%l0d%burc13) ! kgC/yr
          lnd%l0d%C14flx_burial  = (global_burc14 - lnd%l0d%burc14) ! kgC/yr
+         lnd%l0d%Cbur_rel   = 0._wp
+         lnd%l0d%C13bur_rel = 0._wp
+         lnd%l0d%C14bur_rel = 0._wp
        else
          ! no burial
          lnd%l0d%Cflx_burial    = 0._wp  
@@ -220,9 +224,10 @@ contains
          lnd%l0d%Cflx_atm_lnd    = lnd%l0d%Cflx_atm_lnd   - (global_burc   - lnd%l0d%burc)   ! kgC/yr
          lnd%l0d%C13flx_atm_lnd  = lnd%l0d%C13flx_atm_lnd - (global_burc13 - lnd%l0d%burc13) ! kgC/yr
          lnd%l0d%C14flx_atm_lnd  = lnd%l0d%C14flx_atm_lnd - (global_burc14 - lnd%l0d%burc14) ! kgC/yr
-         lnd%l2d(:,:)%Cflx_atm_lnd    = lnd%l2d(:,:)%Cflx_atm_lnd   - (global_burc   - lnd%l0d%burc)   / dt_lnd / sum(area(:,:)) ! kgC/s
-         lnd%l2d(:,:)%C13flx_atm_lnd  = lnd%l2d(:,:)%C13flx_atm_lnd - (global_burc13 - lnd%l0d%burc13) / dt_lnd / sum(area(:,:)) ! kgC/s
-         lnd%l2d(:,:)%C14flx_atm_lnd  = lnd%l2d(:,:)%C14flx_atm_lnd - (global_burc14 - lnd%l0d%burc14) / dt_lnd / sum(area(:,:)) ! kgC/s
+         ! same release as a rate for the 2D flux, applied at every end of month of the following year (below)
+         lnd%l0d%Cbur_rel   = (global_burc   - lnd%l0d%burc)   / sec_year ! kgC/s
+         lnd%l0d%C13bur_rel = (global_burc13 - lnd%l0d%burc13) / sec_year ! kgC/s
+         lnd%l0d%C14bur_rel = (global_burc14 - lnd%l0d%burc14) / sec_year ! kgC/s
        endif
 
        ! save total land carbon for next year
@@ -235,14 +240,42 @@ contains
        lnd%l0d%burc14 = global_burc14  
      endif
 
+     ! with l_burial=F the carbon reaching the burial layer is released to the atmosphere. The global flux above
+     ! takes it in the year it is buried; the 2D flux, which is recomputed at every end of month, gets the rate of
+     ! the last completed year, spread uniformly over the land area that holds soil carbon (veg, ice, shelf, lake)
+     if (time_eom_lnd .and. .not.soilc_par%l_burial) then
+       area_bur = 0._wp
+       do j=1,ny
+         do i=1,nx
+           if (lnd%l2d(i,j)%mask_lnd.eq.1) then
+             f_c = lnd%l2d(i,j)%f_veg+lnd%l2d(i,j)%f_ice_grd+lnd%l2d(i,j)%f_shelf+lnd%l2d(i,j)%f_lake
+             area_bur = area_bur + area(i,j)*f_c
+           endif
+         enddo
+       enddo
+       if (area_bur.gt.0._wp) then
+         do j=1,ny
+           do i=1,nx
+             if (lnd%l2d(i,j)%mask_lnd.eq.1) then
+               f_c = (lnd%l2d(i,j)%f_veg+lnd%l2d(i,j)%f_ice_grd+lnd%l2d(i,j)%f_shelf+lnd%l2d(i,j)%f_lake) * area(i,j)/area_bur
+               lnd%l2d(i,j)%Cflx_atm_lnd   = lnd%l2d(i,j)%Cflx_atm_lnd   - lnd%l0d%Cbur_rel  *f_c ! kgC/s
+               lnd%l2d(i,j)%C13flx_atm_lnd = lnd%l2d(i,j)%C13flx_atm_lnd - lnd%l0d%C13bur_rel*f_c ! kgC/s
+               lnd%l2d(i,j)%C14flx_atm_lnd = lnd%l2d(i,j)%C14flx_atm_lnd - lnd%l0d%C14bur_rel*f_c ! kgC/s
+             endif
+           enddo
+         enddo
+       endif
+     endif
+
      ! average land-atmosphere carbon flux
-     if (time_eoy_lnd .and. year>1) then
-       if (year==2) lnd%l0d%Cflx_avg = lnd%l0d%Cflx_atm_lnd ! kgC/yr
+     ! (a cold start skips its first year and seeds the means in the second; a restart continues them)
+     if (time_eoy_lnd .and. (year>1 .or. lnd_restart)) then
+       if (year==2 .and. .not.lnd_restart) lnd%l0d%Cflx_avg = lnd%l0d%Cflx_atm_lnd ! kgC/yr
        lnd%l0d%Cflx_avg = 0.99_wp*lnd%l0d%Cflx_avg + 0.01_wp*lnd%l0d%Cflx_atm_lnd
      endif
 
      ! average global weathering fluxes
-     if (time_eoy_lnd .and. year>1) then
+     if (time_eoy_lnd .and. (year>1 .or. lnd_restart)) then
        ! compute global weathering fluxes
        weath_carb_glob = 0._wp
        weath_sil_glob  = 0._wp
@@ -257,9 +290,9 @@ contains
          enddo
        enddo
        ! average global weathering fluxes
-       if (year==2) lnd%l0d%weath_carb_avg = weath_carb_glob ! kgC/yr
+       if (year==2 .and. .not.lnd_restart) lnd%l0d%weath_carb_avg = weath_carb_glob ! kgC/yr
        lnd%l0d%weath_carb_avg = 0.99_wp*lnd%l0d%weath_carb_avg + 0.01_wp*weath_carb_glob
-       if (year==2) lnd%l0d%weath_sil_avg = weath_sil_glob ! kgC/yr
+       if (year==2 .and. .not.lnd_restart) lnd%l0d%weath_sil_avg = weath_sil_glob ! kgC/yr
        lnd%l0d%weath_sil_avg = 0.99_wp*lnd%l0d%weath_sil_avg + 0.01_wp*weath_sil_glob
      endif
 
@@ -495,7 +528,7 @@ contains
 
       ! update phenological status of the vegetation 
       call phenology(lnd%frac_surf,lnd%f_veg, lnd%t2m, lnd%t2m_min_mon, lnd%gdd5_temp, lnd%gdd5, lnd%gdd, &
-                    lnd%phen_acc, lnd%phen, lnd%gamma_leaf, lnd%lai, lnd%lai_bal)
+                    lnd%phen_acc, lnd%phen, lnd%gamma_leaf, lnd%f_deciduous, lnd%lai, lnd%lai_bal)
 
       ! aerodynamic resistance
       call resist_aer(lnd%frac_surf,lnd%veg_h,lnd%lai,lnd%sai,lnd%h_snow,&
@@ -522,9 +555,9 @@ contains
       if( lnd%f_veg .gt. 0._wp ) then
        ! do photosynthesis
        call photosynthesis(lndp%co2,lndp%c13_c12_atm,lndp%c14_c_atm, &
-                          lnd%frac_surf,lnd%t2m,lnd%t2m_min_mon,lnd%gdd5,lnd%t_soil(1:nl), &
+                          lnd%frac_surf,lnd%t2m,lnd%t2m_min_mon,lnd%t_soil(1:nl), &
                           lnd%q2m,lnd%pressure,lnd%swnet,lnd%albedo,lnd%daylength(doy), &
-                          lnd%theta_w,lnd%theta_field,lnd%theta_wilt,lnd%wilt,lnd%root_frac, &
+                          lnd%theta_w,lnd%theta_field,lnd%theta_wilt,lnd%psi,lnd%wilt,lnd%root_frac, &
                           lnd%lai,lnd%phen, &
                           lnd%leaf_c, lnd%stem_c, lnd%root_c, &
                           lnd%discrimination,lnd%ci,lnd%g_can, &
@@ -533,14 +566,14 @@ contains
       endif
 
       ! surface resistance for evapotranspiration
-      call resist_sur(lnd%frac_surf,lnd%mask_snow,lnd%theta_w,lnd%g_can, &
-                     lnd%beta_s,lnd%r_s,lnd%beta_s_can,lnd%r_s_can)
+      call resist_sur(lnd%frac_surf,lnd%mask_snow,lnd%w_snow,lnd%theta_w,lnd%g_can, &
+                     lnd%beta_s,lnd%r_s,lnd%beta_s_can,lnd%r_s_can,lnd%f_sub_soil)
 
       ! compute evaporation of intercepted water
       call canopy_water(lnd%frac_surf,lnd%lai,lnd%sai,lnd%r_a,lnd%t_skin, &
                        lnd%pressure,lnd%qatm,lnd%rain,lnd%snow, &
                        lnd%w_can,lnd%w_can_old,lnd%s_can,lnd%s_can_old, &
-                       lnd%rain_ground,lnd%snow_ground,lnd%evap_can,lnd%subl_can,lnd%f_snow_can,lnd%f_wat_can, &
+                       lnd%rain_ground,lnd%snow_ground,lnd%evap_can,lnd%subl_can,lnd%f_wat_can,lnd%f_snow_can, &
                        lnd%rain_iso,lnd%snow_iso, &
                        lnd%w_can_iso,lnd%w_can_iso_old,lnd%s_can_iso,lnd%s_can_iso_old, &
                        lnd%rain_ground_iso,lnd%snow_ground_iso,lnd%evap_can_iso,lnd%subl_can_iso)
@@ -555,7 +588,7 @@ contains
 
       ! solve surface energy balance equation to get among others the ground heat flux 
       if( lnd%f_veg .gt. 0._wp ) then
-       call ebal_veg(lnd%frac_surf,lnd%mask_snow(is_veg),lnd%h_snow(is_veg),lnd%w_snow(is_veg),lnd%lambda_soil, &
+       call ebal_veg(lnd%frac_surf,lnd%mask_snow(is_veg),lnd%h_snow(is_veg),lnd%w_snow(is_veg),lnd%f_sub_soil,lnd%lambda_soil, &
                     lnd%evap_can,lnd%subl_can, &
                     lnd%t_skin,lnd%t_skin_old, &
                     lnd%t_soil,lnd%tatm,lnd%qatm,lnd%pressure, &
@@ -757,7 +790,7 @@ contains
                        lnd%num_lh,lnd%num_sh,lnd%num_sw,lnd%num_lw,lnd%denom_lh,lnd%denom_sh,lnd%denom_lw, &
                        lnd%f_sh,lnd%f_e,lnd%f_t,lnd%f_le,lnd%f_lt,lnd%f_lw,lnd%lh_ecan,lnd%qsat_e,lnd%dqsatdT_e,lnd%qsat_t,lnd%dqsatdT_t, &
                        lnd%energy_cons_surf2, &
-                       lnd%w_w,lnd%w_w_iso,lnd%wilt,lnd%evap_can_iso,lnd%subl_can_iso, &
+                       lnd%w_w,lnd%w_w_iso,lnd%wilt,lnd%root_frac,lnd%evap_can_iso,lnd%subl_can_iso, &
                        lnd%evap_surface_iso,lnd%transpiration_iso,lnd%et_iso)
       endif
 
@@ -797,7 +830,7 @@ contains
       endif
 
       ! surface hydrology
-      call surface_hydrology(lnd%frac_surf,lnd%mask_snow, &
+      call surface_hydrology(lnd%frac_surf,lnd%mask_snow,lnd%f_sub_soil, &
                             lnd%evap_surface,lnd%rain_ground,lnd%snow_ground, &
                             lnd%snowmelt, lnd%icemelt, lnd%icesub, lnd%et, &
                             lnd%k_sat,lnd%cap_soil(1),lnd%cap_lake(1), &
@@ -820,9 +853,9 @@ contains
                           lnd%psi,lnd%kappa_int)
 
        ! update water content of the soil profile
-       call soil_hydro(lnd%frac_surf,lnd%mask_snow(is_veg),lnd%theta_sat, &
+       call soil_hydro(lnd%frac_surf,lnd%mask_snow(is_veg),lnd%f_sub_soil,lnd%theta_sat, &
                       lnd%k_sat,lnd%k_exp,lnd%psi_exp,lnd%kappa_int,lnd%psi, &
-                      lnd%transpiration,lnd%evap_surface,lnd%infiltration,lnd%wilt, &
+                      lnd%transpiration,lnd%evap_surface,lnd%infiltration,lnd%wilt,lnd%root_frac, &
                       lnd%w_snow(is_veg),lnd%w_w,lnd%w_i, &
                       lnd%theta_w,lnd%theta_i,lnd%theta,lnd%theta_w_cum,lnd%theta_i_cum,lnd%theta_fire_cum, &
                       lnd%drainage,lnd%runoff_exc, &
@@ -852,9 +885,10 @@ contains
       ! potential evapotranspiration
       call calculate_pet(lnd%frac_surf, lnd%t2m, lnd%q2m, lnd%pressure, lnd%swnet, lnd%lwdown, lnd%flx_lwu, lnd%r_a, &    ! in
                           lnd%pet)      ! out
-      ! cumulative water deficit
-      if (time_soy_lnd) then
-        lnd%cwd_mon(:) = 0._wp
+      ! cumulative water deficit, carried over from month to month (and across the year boundary),
+      ! it only goes back to zero when precipitation exceeds PET; cwd_mon(m) is the value at the end of month m
+      if (time_som_lnd) then
+        lnd%cwd_mon(mon) = lnd%cwd_mon(modulo(mon-2,nmon_year)+1)
       endif
       call calculate_cwd(lnd%frac_surf, lnd%rain, lnd%snow, lnd%pet, &      ! in
                           lnd%cwd_mon)      ! out
@@ -940,7 +974,7 @@ contains
 
 
       if( time_eom_lnd ) then
-       call dynveg_par(lnd%disturbance,lnd%t2m_min_mon,lnd%gdd5,lnd%veg_c_above,lnd%f_veg,lnd%f_peat,lnd%pft_frac, &
+       call dynveg_par(lnd%disturbance,lnd%t2m_min_mon,lnd%gdd5,lnd%theta_w,lnd%root_frac,lnd%veg_c_above,lnd%f_veg,lnd%f_peat,lnd%pft_frac, &
                       lnd%litter_c(1),lnd%litter_c_peat,lnd%lai_bal,lnd%mcwd,lnd%mcwd_clim,lnd%theta_fire_cum, &
                       lnd%gamma_dist_cum,lnd%gamma_fire_cum,lnd%fuel,lnd%f_fire_fuel,lnd%f_fire_cwd)
       endif
@@ -950,8 +984,9 @@ contains
        call dyn_veg(lndp%co2,lnd%f_veg,lnd%f_veg_old,lnd%f_ice_grd,lnd%f_ice_grd_old,lnd%f_ice_nbr, &
                    lnd%f_lake,lnd%f_lake_old,lnd%f_shelf,lnd%f_shelf_old, lnd%f_crop, lnd%f_pasture, &
                    lnd%gamma_luc, lnd%z_veg_std, lnd%gamma_ice, lnd%gamma_dist,lnd%gamma_dist_cum, lnd%gamma_fire, lnd%gamma_fire_cum, &
+                   lnd%t2m_min_mon, lnd%gdd5, &
                    lnd%npp_ann,lnd%npp13_ann,lnd%npp14_ann, &
-                   lnd%gamma_leaf, lnd%lambda, &
+                   lnd%gamma_leaf, lnd%f_deciduous, lnd%lambda, &
                    lnd%lai_bal,lnd%sai,lnd%root_frac,lnd%litter_in_frac, &
                    lnd%veg_c,lnd%veg_c13,lnd%veg_c14, &
                    lnd%leaf_c, &
@@ -1207,6 +1242,7 @@ end subroutine lnd_update
 
     integer :: i, j, n, k
     real(wp), allocatable :: f_veg(:,:)
+    real(wp), allocatable :: f_ice_grd_l(:,:)
 
 
     ! initialize grid
@@ -1231,54 +1267,38 @@ end subroutine lnd_update
           ! hydraulic properties
           lnd%l2d(i,j)%psi_sat(k) = mineral(i,j)%psi_sat
           lnd%l2d(i,j)%k_sat(k) = mineral(i,j)%k_sat
-          lnd%l2d(i,j)%k_exp(k) = 2*nint(mineral(i,j)%Bi)+3
           lnd%l2d(i,j)%psi_exp(k) = -nint(mineral(i,j)%Bi)
-          ! field capacity
-          lnd%l2d(i,j)%theta_field(k) = lnd%l2d(i,j)%theta_sat(k) * (0.1_wp / (86400._wp * lnd%l2d(i,j)%k_sat(k)))**(1._wp/lnd%l2d(i,j)%k_exp(k))
-          ! wilting point
-          lnd%l2d(i,j)%theta_wilt(k) = lnd%l2d(i,j)%theta_sat(k) * (hydro_par%p_psi_min / lnd%l2d(i,j)%psi_sat(k))**(1._wp/lnd%l2d(i,j)%psi_exp(k))
+
+          if (soil_par%uniform_soil_par_hydro) then
+             ! field capacity
+             lnd%l2d(i,j)%theta_field(k) = soil_par%theta_field_u
+             ! wilting point
+             lnd%l2d(i,j)%theta_wilt(k) = soil_par%theta_wilt_u
+
+             ! the exponent of the hydraulic conductivity curve is decoupled from the exponent of the
+             ! retention curve: k_exp_u<0 restores the Clapp-Hornberger/Burdine relation k_exp = 2*b+3,
+             ! a smaller value gives an effective grid-scale conductivity curve flatter than the
+             ! point-scale one (see below)
+             if (soil_par%k_exp_u.lt.0) then
+                lnd%l2d(i,j)%k_exp(k) = 2*nint(mineral(i,j)%Bi)+3
+             else
+                lnd%l2d(i,j)%k_exp(k) = soil_par%k_exp_u   
+             endif
+          else
+             ! k_exp is needed for the field capacity
+             lnd%l2d(i,j)%k_exp(k) = 2*nint(mineral(i,j)%Bi)+3
+             ! field capacity
+             lnd%l2d(i,j)%theta_field(k) = lnd%l2d(i,j)%theta_sat(k) * (0.1_wp / (86400._wp * lnd%l2d(i,j)%k_sat(k)))**(1._wp/lnd%l2d(i,j)%k_exp(k))
+             ! wilting point
+             lnd%l2d(i,j)%theta_wilt(k) = lnd%l2d(i,j)%theta_sat(k) * (hydro_par%p_psi_min / lnd%l2d(i,j)%psi_sat(k))**(1._wp/lnd%l2d(i,j)%psi_exp(k))
+          endif
+          
           ! thermal properties
           lnd%l2d(i,j)%lambda_s(k) = mineral(i,j)%lambda_s
           lnd%l2d(i,j)%lambda_dry(k) = mineral(i,j)%lambda_dry
         enddo
       enddo
     enddo
-
-    if (soil_par%uniform_porosity) then
-      do i = 1,ni
-        do j = 1,nj
-          do k=1,nl
-            lnd%l2d(i,j)%theta_sat(k) = soil_par%theta_sat_u
-          enddo
-        enddo
-      enddo
-    endif
-
-    if (soil_par%uniform_soil_par_therm) then
-      do i = 1,ni
-        do j = 1,nj
-          do k=1,nl
-            lnd%l2d(i,j)%lambda_s(k) = soil_par%lambda_s_u
-            lnd%l2d(i,j)%lambda_dry(k) = soil_par%lambda_dry_u
-          enddo
-        enddo
-      enddo
-    endif
-
-    if (soil_par%uniform_soil_par_hydro) then
-      do i = 1,ni
-        do j = 1,nj
-          do k=1,nl
-            lnd%l2d(i,j)%psi_sat(k) = soil_par%psi_sat_u
-            lnd%l2d(i,j)%k_sat(k) = soil_par%k_sat_u
-            lnd%l2d(i,j)%k_exp(k) = soil_par%k_exp_u
-            lnd%l2d(i,j)%psi_exp(k) = -soil_par%b_u
-            lnd%l2d(i,j)%theta_field(k) = soil_par%theta_field_u
-            lnd%l2d(i,j)%theta_wilt(k) = soil_par%theta_wilt_u
-          enddo
-        enddo
-      enddo
-    endif
 
     ! Handle mcwd_clim based on i_mcwd_clim setting after restart read
     if (veg_par%i_mcwd_clim == 0) then
@@ -1298,15 +1318,22 @@ end subroutine lnd_update
 
       call lnd_read_restart(trim(restart_in_dir)//"/lnd_restart.nc",lnd%l2d,lnd%l0d)
 
-      ! update surface fractions given the prescribed input fractions of land/ocean/ice/lake
+      ! update surface fractions given the prescribed input fractions of land/ocean/ice/lake,
+      ! exactly as cmn_to_lnd does, so that a restart into the same geography reproduces the continuous run
+      ! grounded ice fraction can not be larger than land fraction
+      allocate(f_ice_grd_l(ni,nj))
+      f_ice_grd_l = min(f_ice_grd, f_lnd)
       ! potentially vegetated fraction
-      where (f_lnd.gt.0._wp) 
-        f_veg = f_lnd - f_ice_grd - f_lake
+      where (lnd%l2d%mask_lnd.eq.1) 
+        f_veg = f_lnd - f_ice_grd_l - f_lake
       elsewhere
         f_veg = 0._wp
       endwhere
       ! f_veg can be negative for numerical reasons
       where (f_veg.lt.0._wp)
+        f_veg = 0._wp
+      endwhere
+      where (f_veg.lt.1.e-10_wp)
         f_veg = 0._wp
       endwhere
       ! if prescribed vegetation read PFT fractions from file
@@ -1328,9 +1355,10 @@ end subroutine lnd_update
       ! get surface fractions
       do i = 1,ni
         do j = 1,nj
-          call surface_frac_up(f_ice(i,j),f_ice_grd(i,j),f_ocn(i,j),f_lake(i,j),f_veg(i,j),lnd%l2d(i,j)%pft_frac,lnd%l2d(i,j)%frac_surf)
+          call surface_frac_up(f_ice(i,j),f_ice_grd_l(i,j),f_ocn(i,j),f_lake(i,j),f_veg(i,j),lnd%l2d(i,j)%pft_frac,lnd%l2d(i,j)%frac_surf)
         enddo
       enddo
+      deallocate(f_ice_grd_l)
 
     else ! initialize
 
@@ -1359,12 +1387,20 @@ end subroutine lnd_update
       lnd%l2d(:,:)%C14flx_atm_lnd = 0._wp
 
       lnd%l0d%landc = 0._wp
+      lnd%l0d%Cflx_atm_lnd = 0._wp
+      lnd%l0d%C13flx_atm_lnd = 0._wp
+      lnd%l0d%C14flx_atm_lnd = 0._wp
+      lnd%l0d%ch4_emis = 0._wp
+      lnd%l0d%n2o_emis = 0._wp
       lnd%l0d%landc13 = 0._wp
       lnd%l0d%landc14 = 0._wp
 
       lnd%l0d%burc = 0._wp
       lnd%l0d%burc13 = 0._wp
       lnd%l0d%burc14 = 0._wp
+      lnd%l0d%Cbur_rel   = 0._wp
+      lnd%l0d%C13bur_rel = 0._wp
+      lnd%l0d%C14bur_rel = 0._wp
 
       lnd%l0d%weath_scale = 1._wp
 
@@ -1529,23 +1565,26 @@ end subroutine lnd_update
 
     deallocate(f_veg)
 
+    ! state that is also in the restart file is set here only on a cold start, otherwise it would
+    ! overwrite what lnd_read_restart has just read
     ! initialize
     do i = 1,ni
       do j = 1,nj
         lnd%l2d(i,j)%f_wet_cum      = 0._wp
         lnd%l2d(i,j)%runoff_ann     = 0._wp
-        lnd%l2d(i,j)%w_table        = w_table_ini()
+        if (.not.lnd_restart) lnd%l2d(i,j)%w_table        = w_table_ini()
         lnd%l2d(i,j)%runoff_gw      = 0._wp
         lnd%l2d(i,j)%runoff_exc     = 0._wp
         lnd%l2d(i,j)%w_table_perch  = 0._wp
-        lnd%l2d(i,j)%w_table_eff    = 0._wp
-        lnd%l2d(i,j)%fz_eff         = 0._wp
+        if (.not.lnd_restart) lnd%l2d(i,j)%w_table_eff    = 0._wp
+        if (.not.lnd_restart) lnd%l2d(i,j)%fz_eff         = 0._wp
+        if (.not.lnd_restart) lnd%l2d(i,j)%dust_emis      = 0._wp
 
         lnd%l2d(i,j)%coszm          = 0._wp 
         lnd%l2d(i,j)%daylength      = 0._wp 
         lnd%l2d(i,j)%f_wet_mon      = 0._wp 
         lnd%l2d(i,j)%w_table_mon    = 0._wp 
-        lnd%l2d(i,j)%f_wet_long     = 0._wp 
+        if (.not.lnd_restart) lnd%l2d(i,j)%f_wet_long     = 0._wp 
         lnd%l2d(i,j)%tatm           = T0
         lnd%l2d(i,j)%t2m            = T0
         lnd%l2d(i,j)%t_skin_amp      = 0._wp
@@ -1554,10 +1593,11 @@ end subroutine lnd_update
         lnd%l2d(i,j)%swnet          = 0._wp 
         lnd%l2d(i,j)%swnet_min      = 0._wp 
         lnd%l2d(i,j)%lwdown         = 0._wp 
-        lnd%l2d(i,j)%Ri             = 0._wp 
+        if (.not.lnd_restart) lnd%l2d(i,j)%Ri             = 0._wp 
         lnd%l2d(i,j)%r_a            = 0._wp 
         lnd%l2d(i,j)%r_s            = 0._wp 
-        lnd%l2d(i,j)%beta_s         = 0._wp 
+        lnd%l2d(i,j)%beta_s         = 0._wp
+        lnd%l2d(i,j)%f_sub_soil     = 0._wp
         lnd%l2d(i,j)%rain_ground    = 0._wp 
         lnd%l2d(i,j)%evap_can       = 0._wp 
         lnd%l2d(i,j)%snow_ground    = 0._wp 
@@ -1565,7 +1605,7 @@ end subroutine lnd_update
         lnd%l2d(i,j)%w_can_old      = 0._wp 
         lnd%l2d(i,j)%s_can_old      = 0._wp 
         lnd%l2d(i,j)%f_wat_can      = 0._wp 
-        lnd%l2d(i,j)%f_snow_can     = 0._wp 
+        if (.not.lnd_restart) lnd%l2d(i,j)%f_snow_can     = 0._wp 
         lnd%l2d(i,j)%transpiration  = 0._wp 
         lnd%l2d(i,j)%evap_surface   = 0._wp
         lnd%l2d(i,j)%flx_g          = 0._wp 
@@ -1603,7 +1643,7 @@ end subroutine lnd_update
         lnd%l2d(i,j)%icemelt        = 0._wp
         lnd%l2d(i,j)%icesub         = 0._wp
 
-        lnd%l2d(i,j)%snow_grain     = 0._wp  
+        if (.not.lnd_restart) lnd%l2d(i,j)%snow_grain = 0._wp  
         lnd%l2d(i,j)%dust_con       = 0._wp  
         lnd%l2d(i,j)%runoff         = 0._wp  
         lnd%l2d(i,j)%runoff_sur     = 0._wp  
@@ -1645,8 +1685,8 @@ end subroutine lnd_update
         lnd%l2d(i,j)%cap_sublake        = 0._wp 
         lnd%l2d(i,j)%t_soil_old      = T0
         lnd%l2d(i,j)%t_soil_max      = T0
-        lnd%l2d(i,j)%frozen_years    = -1._wp  ! sentinel: frozen history unknown -> no priming detected on the first end-of-year (avoids spurious priming)
-        lnd%l2d(i,j)%thaw_timer      = 0._wp
+        if (.not.lnd_restart) lnd%l2d(i,j)%frozen_years    = -1._wp  ! sentinel: frozen history unknown -> no priming detected on the first end-of-year (avoids spurious priming)
+        if (.not.lnd_restart) lnd%l2d(i,j)%thaw_timer      = 0._wp
         lnd%l2d(i,j)%t_ice_old       = T0
         lnd%l2d(i,j)%t_shelf_old     = T0 
         lnd%l2d(i,j)%t_shelf_max     = T0 
@@ -1831,6 +1871,7 @@ end subroutine lnd_update
         allocate(lnd%l2d(i,j)%et                (nsurf))
         allocate(lnd%l2d(i,j)%pet               (nsurf))
         allocate(lnd%l2d(i,j)%cwd_mon           (nmon_year))
+        lnd%l2d(i,j)%cwd_mon = 0._wp   ! not in the restart, starts from zero
         allocate(lnd%l2d(i,j)%flx_sh            (nsurf))
         allocate(lnd%l2d(i,j)%flx_lh            (nsurf))
         allocate(lnd%l2d(i,j)%flx_g             (nsurf))
@@ -1898,6 +1939,8 @@ end subroutine lnd_update
         allocate(lnd%l2d(i,j)%phen_acc        (npft))
         allocate(lnd%l2d(i,j)%gdd             (npft))
         allocate(lnd%l2d(i,j)%gamma_leaf      (npft))
+        allocate(lnd%l2d(i,j)%f_deciduous     (npft))
+        lnd%l2d(i,j)%f_deciduous = 0._wp
         allocate(lnd%l2d(i,j)%lambda          (npft))
         allocate(lnd%l2d(i,j)%lai_bal         (npft))
         allocate(lnd%l2d(i,j)%npp_cum         (npft))
@@ -2185,7 +2228,7 @@ end subroutine lnd_update
   subroutine lnd_write_restart(fnm,lnd,l0d)
 
     use ncio
-    use dim_name, only: dim_lon, dim_lat, dim_depth, dim_depth0, dim_depth1, dim_depthl, dim_depth0l, dim_npft, dim_nsurf, dim_nsoil
+    use dim_name, only: dim_lon, dim_lat, dim_depth, dim_depth0, dim_depth1, dim_depthl, dim_depth0l, dim_npft, dim_nsurf, dim_nsoil, dim_nmonwet, dim_wiso
 
     implicit none
 
@@ -2211,8 +2254,9 @@ end subroutine lnd_update
    call nc_write_dim(fnm,dim_nsurf,x=i_surf,units="n/a")
    call nc_write_dim(fnm,dim_nsoil,x=i_soil,units="n/a")
    if (l_wiso) then
-     call nc_write_dim(fnm,"wiso",x=[(i,i=1,nwiso)],units="n/a")
+     call nc_write_dim(fnm,dim_wiso,x=[(i,i=1,nwiso)],units="n/a")
    endif
+   call nc_write_dim(fnm,dim_nmonwet,x=[(i,i=1,nmonwet)],units="month")
 
 
    call nc_open(fnm,ncid,writable=.TRUE.)
@@ -2220,6 +2264,12 @@ end subroutine lnd_update
    call nc_write(fnm,"Cflx_avg",  l0d%Cflx_avg,dim1="p",long_name="average land-atm carbon flux",ncid=ncid)
    call nc_write(fnm,"weath_carb_avg",  l0d%weath_carb_avg,dim1="p",long_name="average carbonate weathering flux",ncid=ncid)
    call nc_write(fnm,"weath_sil_avg",   l0d%weath_sil_avg, dim1="p",long_name="average silicate weathering flux",ncid=ncid)
+   ! annual global fluxes of the last year, handed on to the carbon cycle and atmospheric chemistry
+   call nc_write(fnm,"Cflx_atm_lnd",   l0d%Cflx_atm_lnd,   dim1="p",long_name="annual land-atm carbon flux",units="kgC/yr",ncid=ncid)
+   call nc_write(fnm,"C13flx_atm_lnd", l0d%C13flx_atm_lnd, dim1="p",long_name="annual land-atm carbon-13 flux",units="kgC/yr",ncid=ncid)
+   call nc_write(fnm,"C14flx_atm_lnd", l0d%C14flx_atm_lnd, dim1="p",long_name="annual land-atm carbon-14 flux",units="kgC/yr",ncid=ncid)
+   call nc_write(fnm,"ch4_emis",       l0d%ch4_emis,       dim1="p",long_name="annual land methane emissions",units="kgCH4/yr",ncid=ncid)
+   call nc_write(fnm,"n2o_emis",       l0d%n2o_emis,       dim1="p",long_name="annual land N2O emissions",units="kgN/yr",ncid=ncid)
 
    call nc_write(fnm,"landc",  l0d%landc,dim1="p",long_name="total land carbon",ncid=ncid)
    call nc_write(fnm,"landc13",l0d%landc13,dim1="p",long_name="total land carbon 13",ncid=ncid)
@@ -2228,6 +2278,9 @@ end subroutine lnd_update
    call nc_write(fnm,"burc",  l0d%burc,dim1="p",long_name="total buried carbon",ncid=ncid)
    call nc_write(fnm,"burc13",l0d%burc13,dim1="p",long_name="total buried carbon 13",ncid=ncid)
    call nc_write(fnm,"burc14",l0d%burc14,dim1="p",long_name="total buried carbon 14",ncid=ncid)
+   call nc_write(fnm,"Cbur_rel",  l0d%Cbur_rel,  dim1="p",long_name="release of buried carbon to the atmosphere (l_burial=F), last year",units="kgC/s",ncid=ncid)
+   call nc_write(fnm,"C13bur_rel",l0d%C13bur_rel,dim1="p",long_name="release of buried carbon 13 to the atmosphere (l_burial=F), last year",units="kgC/s",ncid=ncid)
+   call nc_write(fnm,"C14bur_rel",l0d%C14bur_rel,dim1="p",long_name="release of buried carbon 14 to the atmosphere (l_burial=F), last year",units="kgC/s",ncid=ncid)
 
    call nc_write(fnm,"weath_scale",  l0d%weath_scale,dim1="p",long_name="weathering scaling factor to match alkalinity input into the ocean",ncid=ncid)
 
@@ -2291,6 +2344,7 @@ end subroutine lnd_update
        var_n(:,i,j) = lnd(i,j)%seed_frac(:)
      enddo
    enddo
+   call nc_write(fnm,"seed_frac",        var_n, dims=[dim_npft,dim_lon,dim_lat],start=[1,1,1],count=[npft,ni,nj],long_name="seed fraction",units="/",ncid=ncid)
    do i=1,nx
      do j=1,ny
        var_n(:,i,j) = lnd(i,j)%npp_ann(:)
@@ -2309,7 +2363,6 @@ end subroutine lnd_update
      enddo
    enddo
    call nc_write(fnm,"npp14_ann",              var_n,       dims=[dim_npft,dim_lon,dim_lat],start=[1,1,1],count=[npft,ni,nj],long_name="leaf area index",units="kgC/m2/s",ncid=ncid)
-   call nc_write(fnm,"seed_frac",        var_n, dims=[dim_npft,dim_lon,dim_lat],start=[1,1,1],count=[npft,ni,nj],long_name="seed fraction",units="/",ncid=ncid)
    do i=1,nx
      do j=1,ny
        var_n(:,i,j) = lnd(i,j)%pft_frac(:)
@@ -2412,6 +2465,13 @@ end subroutine lnd_update
    call nc_write(fnm,"Ri",       var_n, dims=[dim_nsurf,dim_lon,dim_lat],start=[1,1,1],count=[nsurf,ni,nj],long_name="Richardson number",units="1",ncid=ncid)
    do i=1,nx
      do j=1,ny
+       var_n(:,i,j) = lnd(i,j)%f_snow_can(:)
+     enddo
+   enddo
+   ! surface_albedo uses the canopy snow fraction of the previous step
+   call nc_write(fnm,"f_snow_can", var_n, dims=[dim_nsurf,dim_lon,dim_lat],start=[1,1,1],count=[nsurf,ni,nj],long_name="snow covered fraction of the canopy",units="1",ncid=ncid)
+   do i=1,nx
+     do j=1,ny
        var_n(:,i,j) = lnd(i,j)%albedo(:)
      enddo
    enddo
@@ -2504,6 +2564,13 @@ end subroutine lnd_update
      enddo
    enddo
    call nc_write(fnm,"h_snow",          var_n,          dims=[dim_nsoil,dim_lon,dim_lat],start=[1,1,1],count=[nsoil,ni,nj],long_name="snow thickness",units="m",ncid=ncid)
+   do i=1,nx
+     do j=1,ny
+       var_n(:,i,j) = lnd(i,j)%snow_grain(:)
+     enddo
+   enddo
+   ! snow_grain is a prognostic state if tau_snow_grain>0 (see snow_grain_size)
+   call nc_write(fnm,"snow_grain",      var_n,          dims=[dim_nsoil,dim_lon,dim_lat],start=[1,1,1],count=[nsoil,ni,nj],long_name="snow grain size",units="micro m",ncid=ncid)
    do i=1,nx
      do j=1,ny
        vari_n(:,i,j) = lnd(i,j)%mask_snow(:)
@@ -2640,6 +2707,15 @@ end subroutine lnd_update
      enddo
    enddo
    call nc_write(fnm,"thaw_timer",         var_n,   dims=[dim_depth,dim_lon,dim_lat],start=[1,1,1],count=[nl,ni,nj],long_name="permafrost-thaw: priming years remaining",units="yr",ncid=ncid)
+   deallocate(var_n)
+
+   allocate(var_n(nmonwet,nx,ny))
+   do i=1,nx
+     do j=1,ny
+       var_n(:,i,j) = lnd(i,j)%f_wet_long(:)
+     enddo
+   enddo
+   call nc_write(fnm,"f_wet_long",      var_n,       dims=[dim_nmonwet,dim_lon,dim_lat],start=[1,1,1],count=[nmonwet,ni,nj],long_name="monthly wetland fraction of the last nmonwet months",units="/",ncid=ncid)
    deallocate(var_n)
 
    allocate(var_n(nl_l,nx,ny))
@@ -2896,11 +2972,25 @@ end subroutine lnd_update
    call nc_write(fnm,"litter_c14_peat",   lnd%litter_c14_peat,  dims=[dim_lon,dim_lat],long_name="peatland litter carbon 14",units="kgC/m2",ncid=ncid)
    call nc_write(fnm,"acro_c14",         lnd%acro_c14,        dims=[dim_lon,dim_lat],long_name="acrotelm carbon 14",units="kgC/m2",ncid=ncid)
    call nc_write(fnm,"f_peat",           lnd%f_peat,          dims=[dim_lon,dim_lat],long_name="peatland fraction",units="/",ncid=ncid)
+   ! rates updated by the carbon calls (every dt_day_c days), used every time step in between
+   call nc_write(fnm,"f_wetland", lnd%f_wetland, dims=[dim_lon,dim_lat],long_name="wetland fraction",units="/",ncid=ncid)
+   call nc_write(fnm,"ch4_emis_wetland", lnd%ch4_emis_wetland, dims=[dim_lon,dim_lat],long_name="CH4 emission rate from wetlands",units="kgCH4/m2/s",ncid=ncid)
+   call nc_write(fnm,"ch4_emis_shelf", lnd%ch4_emis_shelf, dims=[dim_lon,dim_lat],long_name="CH4 emission rate from shelf",units="kgCH4/m2/s",ncid=ncid)
+   call nc_write(fnm,"ch4_emis_lake", lnd%ch4_emis_lake, dims=[dim_lon,dim_lat],long_name="CH4 emission rate from lakes",units="kgCH4/m2/s",ncid=ncid)
+   call nc_write(fnm,"ch4_emis_peat", lnd%ch4_emis_peat, dims=[dim_lon,dim_lat],long_name="CH4 emission rate from peatlands",units="kgCH4/m2/s",ncid=ncid)
+   call nc_write(fnm,"c13h4_emis_wetland", lnd%c13h4_emis_wetland, dims=[dim_lon,dim_lat],long_name="13CH4 emission rate from wetlands",units="kgC13/m2/s",ncid=ncid)
+   call nc_write(fnm,"c13h4_emis_shelf", lnd%c13h4_emis_shelf, dims=[dim_lon,dim_lat],long_name="13CH4 emission rate from shelf",units="kgC13/m2/s",ncid=ncid)
+   call nc_write(fnm,"c13h4_emis_lake", lnd%c13h4_emis_lake, dims=[dim_lon,dim_lat],long_name="13CH4 emission rate from lakes",units="kgC13/m2/s",ncid=ncid)
+   call nc_write(fnm,"c13h4_emis_peat", lnd%c13h4_emis_peat, dims=[dim_lon,dim_lat],long_name="13CH4 emission rate from peatlands",units="kgC13/m2/s",ncid=ncid)
+   call nc_write(fnm,"n2o_emis_rate", lnd%n2o_emis, dims=[dim_lon,dim_lat],long_name="N2O emission rate",units="kgN/m2/s",ncid=ncid)
    call nc_write(fnm,"f_peat_pot",       lnd%f_peat_pot,      dims=[dim_lon,dim_lat],long_name="potential peatland fraction",units="/",ncid=ncid)
    call nc_write(fnm,"dCpeat_dt",       lnd%dCpeat_dt,        dims=[dim_lon,dim_lat],long_name="peat accumulation rate",units="kgC/m2/s",ncid=ncid)
    call nc_write(fnm,"w_table",          lnd%w_table,         dims=[dim_lon,dim_lat],long_name="water table depth",units="m",ncid=ncid)
    call nc_write(fnm,"w_table_min",      lnd%w_table_min,     dims=[dim_lon,dim_lat],long_name="minumum yearly water table depth",units="m",ncid=ncid)
    call nc_write(fnm,"w_table_peat",     lnd%w_table_peat,    dims=[dim_lon,dim_lat],long_name="peatland water table depth",units="m",ncid=ncid)
+   call nc_write(fnm,"w_table_eff",      lnd%w_table_eff,     dims=[dim_lon,dim_lat],long_name="effective water table depth",units="m",ncid=ncid)
+   call nc_write(fnm,"fz_eff",           lnd%fz_eff,          dims=[dim_lon,dim_lat],long_name="TOPMODEL shift of cti_lim from the effective water table",units="1",ncid=ncid)
+   call nc_write(fnm,"dust_emis",        lnd%dust_emis,       dims=[dim_lon,dim_lat],long_name="dust emission",units="kg/m2/s",ncid=ncid)
 
    call nc_write(fnm,"f_carb",  lnd%f_carb, dims=[dim_lon,dim_lat],long_name="carbonate weathering rate",units="mol C/m2/yr",ncid=ncid)
    call nc_write(fnm,"weath_carb",  lnd%weath_carb, dims=[dim_lon,dim_lat],long_name="carbonate weathering rate",units="mol C/m2/yr",ncid=ncid)
@@ -2939,16 +3029,16 @@ end subroutine lnd_update
            tmp_s (:,ii,jj) = lnd(ii,jj)%w_can_iso(:,iwiso)
            tmp_ll(:,ii,jj) = lnd(ii,jj)%w_w_lake_iso(:,iwiso)
          enddo; enddo
-         call nc_write(fnm,"w_w_iso", tmp_l, dims=[dim_depth,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_w_iso", tmp_l, dims=[dim_depth,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nl,ni,nj,1],&
                        long_name="soil liquid water isotope mass",units="kg/m2",ncid=ncid)
-         call nc_write(fnm,"w_snow_iso", tmp_so, dims=[dim_nsoil,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_snow_iso", tmp_so, dims=[dim_nsoil,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nsoil,ni,nj,1],&
                        long_name="snowpack isotope mass",units="kg/m2",ncid=ncid)
-         call nc_write(fnm,"w_can_iso", tmp_s, dims=[dim_nsurf,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_can_iso", tmp_s, dims=[dim_nsurf,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nsurf,ni,nj,1],&
                        long_name="canopy liquid water isotope mass",units="kg/m2",ncid=ncid)
-         call nc_write(fnm,"w_w_lake_iso", tmp_ll, dims=[dim_depthl,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_w_lake_iso", tmp_ll, dims=[dim_depthl,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nl_l,ni,nj,1],&
                        long_name="lake liquid water isotope mass",units="kg/m2",ncid=ncid)
          do jj=1,nj; do ii=1,ni
@@ -2956,16 +3046,16 @@ end subroutine lnd_update
            tmp_s (:,ii,jj) = lnd(ii,jj)%s_can_iso(:,iwiso)
            tmp_ll(:,ii,jj) = lnd(ii,jj)%w_i_lake_iso(:,iwiso)
          enddo; enddo
-         call nc_write(fnm,"w_i_iso", tmp_l, dims=[dim_depth,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_i_iso", tmp_l, dims=[dim_depth,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nl,ni,nj,1],&
                        long_name="soil ice isotope mass",units="kg/m2",ncid=ncid)
-         call nc_write(fnm,"s_can_iso", tmp_s, dims=[dim_nsurf,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"s_can_iso", tmp_s, dims=[dim_nsurf,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nsurf,ni,nj,1],&
                        long_name="canopy snow isotope mass",units="kg/m2",ncid=ncid)
-         call nc_write(fnm,"w_i_lake_iso", tmp_ll, dims=[dim_depthl,dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_i_lake_iso", tmp_ll, dims=[dim_depthl,dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,1,iwiso],count=[nl_l,ni,nj,1],&
                        long_name="lake ice isotope mass",units="kg/m2",ncid=ncid)
-         call nc_write(fnm,"w_gw_iso", tmp_gw, dims=[dim_lon,dim_lat,"wiso"],&
+         call nc_write(fnm,"w_gw_iso", tmp_gw, dims=[dim_lon,dim_lat,dim_wiso],&
                        start=[1,1,iwiso],count=[ni,nj,1],&
                        long_name="groundwater isotope mass",units="kg/m2",ncid=ncid)
        enddo
@@ -2996,6 +3086,9 @@ end subroutine lnd_update
     type(lnd_0d_class) :: l0d
 
     integer :: i, j, ncid
+    real(wp), allocatable :: tmp_pft(:,:,:), tmp_srf(:,:,:), tmp_snw(:,:,:), tmp_t0(:,:,:), tmp_tlk(:,:,:)
+    real(wp), allocatable :: tmp_lev(:,:,:), tmp_wet(:,:,:), tmp_lak(:,:,:), tmp_c(:,:,:), tmp_rf(:,:,:,:)
+    integer,  allocatable :: itmp_snw(:,:,:)
 
 
     ! the restart file has to be on the same vertical grid as the model
@@ -3006,6 +3099,11 @@ end subroutine lnd_update
     call nc_open(fnm,ncid,writable=.false.)
     call nc_read(fnm,"Cflx_avg",l0d%Cflx_avg,ncid=ncid)
     call nc_read(fnm,"weath_carb_avg",l0d%weath_carb_avg,ncid=ncid)
+    call nc_read(fnm,"Cflx_atm_lnd",   l0d%Cflx_atm_lnd,  ncid=ncid)
+    call nc_read(fnm,"C13flx_atm_lnd", l0d%C13flx_atm_lnd,ncid=ncid)
+    call nc_read(fnm,"C14flx_atm_lnd", l0d%C14flx_atm_lnd,ncid=ncid)
+    call nc_read(fnm,"ch4_emis",       l0d%ch4_emis,      ncid=ncid)
+    call nc_read(fnm,"n2o_emis",       l0d%n2o_emis,      ncid=ncid)
     call nc_read(fnm,"weath_sil_avg",l0d%weath_sil_avg,ncid=ncid)
 
     call nc_read(fnm,"landc",l0d%landc,ncid=ncid)
@@ -3015,6 +3113,16 @@ end subroutine lnd_update
     call nc_read(fnm,"burc",  l0d%burc,ncid=ncid)
     call nc_read(fnm,"burc13",l0d%burc13,ncid=ncid)
     call nc_read(fnm,"burc14",l0d%burc14,ncid=ncid)
+    ! older restarts have no burial release rate, it is then 0 until the end of the first year
+    if (nc_exists_var(fnm,"Cbur_rel")) then
+      call nc_read(fnm,"Cbur_rel",  l0d%Cbur_rel,  ncid=ncid)
+      call nc_read(fnm,"C13bur_rel",l0d%C13bur_rel,ncid=ncid)
+      call nc_read(fnm,"C14bur_rel",l0d%C14bur_rel,ncid=ncid)
+    else
+      l0d%Cbur_rel   = 0._wp
+      l0d%C13bur_rel = 0._wp
+      l0d%C14bur_rel = 0._wp
+    endif
 
     call nc_read(fnm,"weath_scale",  l0d%weath_scale,ncid=ncid)
 
@@ -3033,149 +3141,253 @@ end subroutine lnd_update
     call nc_read(fnm,"t2m_min_mon",    lnd%t2m_min_mon,ncid=ncid)
     call nc_read(fnm,"f_lake_ice",    lnd%f_lake_ice,ncid=ncid)
 
-    if (nc_exists_var(fnm,"mcwd")) then
-      call nc_read(fnm,"mcwd",lnd%mcwd,ncid=ncid)
-    else
-      lnd%mcwd = 0._wp  ! default to 0.
-    endif
-    if (veg_par%i_mcwd_clim==2) then
-      ! Read mcwd (may not exist in old restart files)
-      if (nc_exists_var(fnm,"mcwd")) then
-        call nc_read(fnm,"mcwd",lnd%mcwd_clim,ncid=ncid)
-      else
-        lnd%mcwd_clim = 0._wp  ! default to 0.
-      endif
-    endif
+    call nc_read(fnm,"mcwd",lnd%mcwd,ncid=ncid)
+    if (veg_par%i_mcwd_clim==2) lnd%mcwd_clim = lnd%mcwd
 
     call nc_read(fnm,"t_skin_veg",      lnd%t_skin_veg,ncid=ncid)
 
-    do j=1,ny
-      do i=1,nx
-        call nc_read(fnm,"gdd",lnd(i,j)%gdd,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"phen",lnd(i,j)%phen,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"phen_acc",lnd(i,j)%phen_acc,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"lai_bal",lnd(i,j)%lai_bal,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"lai",lnd(i,j)%lai,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"sai",lnd(i,j)%sai,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"npp_ann",lnd(i,j)%npp_ann,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"npp13_ann",lnd(i,j)%npp13_ann,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"npp14_ann",lnd(i,j)%npp14_ann,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"seed_frac",lnd(i,j)%seed_frac,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"pft_frac",lnd(i,j)%pft_frac,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"veg_h",lnd(i,j)%veg_h,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"veg_c",lnd(i,j)%veg_c,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"veg_c13",lnd(i,j)%veg_c13,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"veg_c14",lnd(i,j)%veg_c14,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"leaf_c",lnd(i,j)%leaf_c,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"root_c",lnd(i,j)%root_c,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"stem_c",lnd(i,j)%stem_c,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        call nc_read(fnm,"gamma_dist",lnd(i,j)%gamma_dist,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        if (nc_exists_var(fnm,"gamma_fire")) then
-          call nc_read(fnm,"gamma_fire",lnd(i,j)%gamma_fire,start=[1,i,j],count=[npft,1,1],ncid=ncid)
-        else
-          lnd(i,j)%gamma_fire = 0._wp  ! default for as 0.
-        endif
-        call nc_read(fnm,"root_frac",lnd(i,j)%root_frac,start=[1,1,i,j],count=[nl,npft,1,1],ncid=ncid)
+    ! multi-level fields are read whole and scattered to the grid cells; reading them
+    ! cell by cell costs one netCDF call per cell and variable
+    allocate(tmp_pft(npft,nx,ny))
+    call nc_read(fnm,"gdd",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%gdd = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"phen",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%phen = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"phen_acc",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%phen_acc = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"lai_bal",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%lai_bal = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"lai",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%lai = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"sai",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%sai = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"npp_ann",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%npp_ann = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"npp13_ann",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%npp13_ann = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"npp14_ann",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%npp14_ann = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"seed_frac",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%seed_frac = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"pft_frac",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%pft_frac = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"veg_h",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%veg_h = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"veg_c",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%veg_c = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"veg_c13",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%veg_c13 = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"veg_c14",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%veg_c14 = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"leaf_c",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%leaf_c = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"root_c",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%root_c = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"stem_c",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%stem_c = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"gamma_dist",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%gamma_dist = tmp_pft(:,i,j); enddo; enddo
+    call nc_read(fnm,"gamma_fire",tmp_pft,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%gamma_fire = tmp_pft(:,i,j); enddo; enddo
+    deallocate(tmp_pft)
+    allocate(tmp_rf(nl,npft,nx,ny))
+    call nc_read(fnm,"root_frac",tmp_rf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%root_frac = tmp_rf(:,:,i,j); enddo; enddo
+    deallocate(tmp_rf)
 
-        call nc_read(fnm,"frac_surf",lnd(i,j)%frac_surf,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"rough_m",lnd(i,j)%rough_m,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"rough_h",lnd(i,j)%rough_h,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"Cd",lnd(i,j)%Ch,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        if (nc_exists_var(fnm,"Ri")) then
-          call nc_read(fnm,"Ri",lnd(i,j)%Ri,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        else
-          lnd(i,j)%Ri = 0._wp   ! restarts predating the relaxed Ri: start neutral, spins up over tau_Ri
-        endif
-        call nc_read(fnm,"albedo",lnd(i,j)%albedo,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"w_can",lnd(i,j)%w_can,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"s_can",lnd(i,j)%s_can,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"t_skin",lnd(i,j)%t_skin,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"flx_sh",lnd(i,j)%flx_sh,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"flx_lh",lnd(i,j)%flx_lh,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"flx_lwu",lnd(i,j)%flx_lwu,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"et",lnd(i,j)%et,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"alb_vis_dir",lnd(i,j)%alb_vis_dir,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"alb_vis_dif",lnd(i,j)%alb_vis_dif,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"alb_nir_dir",lnd(i,j)%alb_nir_dir,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
-        call nc_read(fnm,"alb_nir_dif",lnd(i,j)%alb_nir_dif,start=[1,i,j],count=[nsurf,1,1],ncid=ncid)
+    allocate(tmp_srf(nsurf,nx,ny))
+    call nc_read(fnm,"frac_surf",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%frac_surf = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"rough_m",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%rough_m = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"rough_h",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%rough_h = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"Cd",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%Ch = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"Ri",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%Ri = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"f_snow_can",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%f_snow_can = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"albedo",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%albedo = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_can",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_can = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"s_can",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%s_can = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"t_skin",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%t_skin = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"flx_sh",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%flx_sh = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"flx_lh",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%flx_lh = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"flx_lwu",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%flx_lwu = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"et",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%et = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"alb_vis_dir",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%alb_vis_dir = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"alb_vis_dif",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%alb_vis_dif = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"alb_nir_dir",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%alb_nir_dir = tmp_srf(:,i,j); enddo; enddo
+    call nc_read(fnm,"alb_nir_dif",tmp_srf,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%alb_nir_dif = tmp_srf(:,i,j); enddo; enddo
+    deallocate(tmp_srf)
 
-        call nc_read(fnm,"w_snow",lnd(i,j)%w_snow,start=[1,i,j],count=[nsoil,1,1],ncid=ncid)
-        call nc_read(fnm,"w_snow_max",lnd(i,j)%w_snow_max,start=[1,i,j],count=[nsoil,1,1],ncid=ncid)
-        call nc_read(fnm,"h_snow",lnd(i,j)%h_snow,start=[1,i,j],count=[nsoil,1,1],ncid=ncid)
-        call nc_read(fnm,"mask_snow",lnd(i,j)%mask_snow,start=[1,i,j],count=[nsoil,1,1],ncid=ncid)
+    allocate(tmp_snw(nsoil,nx,ny),itmp_snw(nsoil,nx,ny))
+    call nc_read(fnm,"w_snow",tmp_snw,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_snow = tmp_snw(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_snow_max",tmp_snw,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_snow_max = tmp_snw(:,i,j); enddo; enddo
+    call nc_read(fnm,"h_snow",tmp_snw,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%h_snow = tmp_snw(:,i,j); enddo; enddo
+    ! older restarts have no snow_grain, 0 = start from the diagnosed value
+    if (nc_exists_var(fnm,"snow_grain")) then
+      call nc_read(fnm,"snow_grain",tmp_snw,ncid=ncid)
+      do j=1,ny; do i=1,nx; lnd(i,j)%snow_grain = tmp_snw(:,i,j); enddo; enddo
+    else
+      do j=1,ny; do i=1,nx; lnd(i,j)%snow_grain = 0._wp; enddo; enddo
+    endif
+    call nc_read(fnm,"mask_snow",itmp_snw,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%mask_snow = itmp_snw(:,i,j); enddo; enddo
+    deallocate(tmp_snw,itmp_snw)
 
-        call nc_read(fnm,"t_soil",lnd(i,j)%t_soil,start=[1,i,j],count=[nl+1,1,1],ncid=ncid)
-        call nc_read(fnm,"t_ice",lnd(i,j)%t_ice,start=[1,i,j],count=[nl+1,1,1],ncid=ncid)
-        call nc_read(fnm,"t_shelf",lnd(i,j)%t_shelf,start=[1,i,j],count=[nl+1,1,1],ncid=ncid)
-        call nc_read(fnm,"t_sublake",lnd(i,j)%t_sublake,start=[1,i,j],count=[nl+1,1,1],ncid=ncid)
-        call nc_read(fnm,"t_lake",lnd(i,j)%t_lake,start=[1,i,j],count=[nl_l+1,1,1],ncid=ncid)
+    allocate(tmp_t0(nl+1,nx,ny))
+    call nc_read(fnm,"t_soil",tmp_t0,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%t_soil = tmp_t0(:,i,j); enddo; enddo
+    call nc_read(fnm,"t_ice",tmp_t0,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%t_ice = tmp_t0(:,i,j); enddo; enddo
+    call nc_read(fnm,"t_shelf",tmp_t0,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%t_shelf = tmp_t0(:,i,j); enddo; enddo
+    call nc_read(fnm,"t_sublake",tmp_t0,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%t_sublake = tmp_t0(:,i,j); enddo; enddo
+    deallocate(tmp_t0)
+    allocate(tmp_tlk(nl_l+1,nx,ny))
+    call nc_read(fnm,"t_lake",tmp_tlk,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%t_lake = tmp_tlk(:,i,j); enddo; enddo
+    deallocate(tmp_tlk)
 
-        call nc_read(fnm,"theta",lnd(i,j)%theta,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"theta_i",lnd(i,j)%theta_i,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"theta_w",lnd(i,j)%theta_w,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"w_w",lnd(i,j)%w_w,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"w_i",lnd(i,j)%w_i,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"theta_i_shelf",lnd(i,j)%theta_i_shelf,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"theta_w_shelf",lnd(i,j)%theta_w_shelf,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"w_w_shelf",lnd(i,j)%w_w_shelf,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"w_i_shelf",lnd(i,j)%w_i_shelf,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"theta_i_sublake",lnd(i,j)%theta_i_sublake,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"theta_w_sublake",lnd(i,j)%theta_w_sublake,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"w_w_sublake",lnd(i,j)%w_w_sublake,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        call nc_read(fnm,"w_i_sublake",lnd(i,j)%w_i_sublake,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        if (nc_exists_var(fnm,"frozen_years")) then
-          call nc_read(fnm,"frozen_years",lnd(i,j)%frozen_years,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        else
-          lnd(i,j)%frozen_years = -1._wp ! sentinel: frozen history unknown for restarts predating this field -> no spurious priming on the first end-of-year
-        endif
-        if (nc_exists_var(fnm,"thaw_timer")) then
-          call nc_read(fnm,"thaw_timer",lnd(i,j)%thaw_timer,start=[1,i,j],count=[nl,1,1],ncid=ncid)
-        else
-          lnd(i,j)%thaw_timer = 0._wp
-        endif
-        call nc_read(fnm,"f_i_lake",lnd(i,j)%f_i_lake,start=[1,i,j],count=[nl_l,1,1],ncid=ncid)
+    allocate(tmp_lev(nl,nx,ny))
+    call nc_read(fnm,"theta",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"theta_i",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta_i = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"theta_w",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta_w = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_w",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_w = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_i",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_i = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"theta_i_shelf",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta_i_shelf = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"theta_w_shelf",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta_w_shelf = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_w_shelf",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_w_shelf = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_i_shelf",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_i_shelf = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"theta_i_sublake",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta_i_sublake = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"theta_w_sublake",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%theta_w_sublake = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_w_sublake",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_w_sublake = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"w_i_sublake",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%w_i_sublake = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"frozen_years",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%frozen_years = tmp_lev(:,i,j); enddo; enddo
+    call nc_read(fnm,"thaw_timer",tmp_lev,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%thaw_timer = tmp_lev(:,i,j); enddo; enddo
+    deallocate(tmp_lev)
+    allocate(tmp_wet(nmonwet,nx,ny))
+    call nc_read(fnm,"f_wet_long",tmp_wet,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%f_wet_long = tmp_wet(:,i,j); enddo; enddo
+    deallocate(tmp_wet)
+    allocate(tmp_lak(nl_l,nx,ny))
+    call nc_read(fnm,"f_i_lake",tmp_lak,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%f_i_lake = tmp_lak(:,i,j); enddo; enddo
+    deallocate(tmp_lak)
 
-        call nc_read(fnm,"litter_c",lnd(i,j)%litter_c,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c",lnd(i,j)%fast_c,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c",lnd(i,j)%slow_c,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c13",lnd(i,j)%litter_c13,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c13",lnd(i,j)%fast_c13,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c13",lnd(i,j)%slow_c13,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c14",lnd(i,j)%litter_c14,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c14",lnd(i,j)%fast_c14,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c14",lnd(i,j)%slow_c14,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c_shelf",lnd(i,j)%litter_c_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c_shelf",lnd(i,j)%fast_c_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c_shelf",lnd(i,j)%slow_c_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c13_shelf",lnd(i,j)%litter_c13_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c13_shelf",lnd(i,j)%fast_c13_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c13_shelf",lnd(i,j)%slow_c13_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c14_shelf",lnd(i,j)%litter_c14_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c14_shelf",lnd(i,j)%fast_c14_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c14_shelf",lnd(i,j)%slow_c14_shelf,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c_ice",lnd(i,j)%litter_c_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c_ice",lnd(i,j)%fast_c_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c_ice",lnd(i,j)%slow_c_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c13_ice",lnd(i,j)%litter_c13_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c13_ice",lnd(i,j)%fast_c13_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c13_ice",lnd(i,j)%slow_c13_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c14_ice",lnd(i,j)%litter_c14_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c14_ice",lnd(i,j)%fast_c14_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c14_ice",lnd(i,j)%slow_c14_ice,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c_lake",lnd(i,j)%litter_c_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c_lake",lnd(i,j)%fast_c_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c_lake",lnd(i,j)%slow_c_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c13_lake",lnd(i,j)%litter_c13_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c13_lake",lnd(i,j)%fast_c13_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c13_lake",lnd(i,j)%slow_c13_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"litter_c14_lake",lnd(i,j)%litter_c14_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"fast_c14_lake",lnd(i,j)%fast_c14_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"slow_c14_lake",lnd(i,j)%slow_c14_lake,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"cato_c",lnd(i,j)%cato_c,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"cato_c13",lnd(i,j)%cato_c13,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-        call nc_read(fnm,"cato_c14",lnd(i,j)%cato_c14,start=[1,i,j],count=[nlc,1,1],ncid=ncid)
-      enddo
-    enddo
+    allocate(tmp_c(nlc,nx,ny))
+    call nc_read(fnm,"litter_c",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c13",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c13 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c13",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c13 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c13",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c13 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c14",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c14 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c14",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c14 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c14",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c14 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c13_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c13_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c13_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c13_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c13_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c13_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c14_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c14_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c14_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c14_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c14_shelf",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c14_shelf = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c13_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c13_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c13_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c13_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c13_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c13_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c14_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c14_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c14_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c14_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c14_ice",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c14_ice = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c13_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c13_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c13_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c13_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c13_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c13_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"litter_c14_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%litter_c14_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"fast_c14_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%fast_c14_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"slow_c14_lake",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%slow_c14_lake = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"cato_c",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%cato_c = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"cato_c13",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%cato_c13 = tmp_c(:,i,j); enddo; enddo
+    call nc_read(fnm,"cato_c14",tmp_c,ncid=ncid)
+    do j=1,ny; do i=1,nx; lnd(i,j)%cato_c14 = tmp_c(:,i,j); enddo; enddo
+    deallocate(tmp_c)
 
     call nc_read(fnm,"litter_c_peat",    lnd%litter_c_peat,ncid=ncid)
     call nc_read(fnm,"acro_c",           lnd%acro_c,ncid=ncid)
@@ -3184,20 +3396,27 @@ end subroutine lnd_update
     call nc_read(fnm,"litter_c14_peat",  lnd%litter_c14_peat,ncid=ncid)
     call nc_read(fnm,"acro_c14",         lnd%acro_c14,ncid=ncid)
     call nc_read(fnm,"f_peat",           lnd%f_peat,ncid=ncid)
+    call nc_read(fnm,"f_wetland", lnd%f_wetland,ncid=ncid)
+    call nc_read(fnm,"ch4_emis_wetland", lnd%ch4_emis_wetland,ncid=ncid)
+    call nc_read(fnm,"ch4_emis_shelf", lnd%ch4_emis_shelf,ncid=ncid)
+    call nc_read(fnm,"ch4_emis_lake", lnd%ch4_emis_lake,ncid=ncid)
+    call nc_read(fnm,"ch4_emis_peat", lnd%ch4_emis_peat,ncid=ncid)
+    call nc_read(fnm,"c13h4_emis_wetland", lnd%c13h4_emis_wetland,ncid=ncid)
+    call nc_read(fnm,"c13h4_emis_shelf", lnd%c13h4_emis_shelf,ncid=ncid)
+    call nc_read(fnm,"c13h4_emis_lake", lnd%c13h4_emis_lake,ncid=ncid)
+    call nc_read(fnm,"c13h4_emis_peat", lnd%c13h4_emis_peat,ncid=ncid)
+    call nc_read(fnm,"n2o_emis_rate", lnd%n2o_emis,ncid=ncid)
     call nc_read(fnm,"f_peat_pot",       lnd%f_peat_pot,ncid=ncid)
     call nc_read(fnm,"dCpeat_dt",        lnd%dCpeat_dt,ncid=ncid)
-    ! the water table is prognostic and is not in restart files written before the aquifer was
-    ! introduced, so stop with an explicit message instead of failing inside netCDF
-    if (.not.nc_exists_var(fnm,"w_table")) then
-      print *,'ERROR: variable w_table missing from the land restart file'
-      print *,'       file : ',trim(fnm)
-      print *,'       the water table is prognostic since the unconfined aquifer was introduced'
-      print *,'       and the restart file has to be regenerated'
-      stop
-    endif
     call nc_read(fnm,"w_table",          lnd%w_table,ncid=ncid)
     call nc_read(fnm,"w_table_min",      lnd%w_table_min,ncid=ncid)
     call nc_read(fnm,"w_table_peat",     lnd%w_table_peat,ncid=ncid)
+    ! surface_hydrology uses the effective water table of the previous step, before groundwater
+    ! and perched_water_table update it
+    call nc_read(fnm,"w_table_eff",      lnd%w_table_eff,ncid=ncid)
+    call nc_read(fnm,"fz_eff",           lnd%fz_eff,ncid=ncid)
+    ! the atmosphere gets the dust emission of the previous land step
+    call nc_read(fnm,"dust_emis",        lnd%dust_emis,ncid=ncid)
 
     call nc_read(fnm,"f_carb",  lnd%f_carb,ncid=ncid)
     call nc_read(fnm,"weath_carb",  lnd%weath_carb,ncid=ncid)

@@ -170,7 +170,8 @@ module smb_def
       real(wp), dimension(:,:), allocatable :: f_rfz_to_snow !! fraction of refreezing going to snow [1]
       real(wp), dimension(:,:), allocatable :: runoff !! runoff [kg/m2/s]
       real(wp), dimension(:,:), allocatable :: albedo  !! allwave surface albedo [/]
-      real(wp), dimension(:,:), allocatable :: alb_bg  !! allwave background albedo [/]
+      real(wp), dimension(:,:), allocatable :: alb_bg_vis  !! visible background (ice/bare soil) albedo [/]
+      real(wp), dimension(:,:), allocatable :: alb_bg_nir  !! near-infrared background (ice/bare soil) albedo [/]
       real(wp), dimension(:,:), allocatable :: alb_ice  !! allwave ice albedo [/]
       real(wp), dimension(:,:), allocatable :: alb_vis_dir   !! surface albedo for visible radiation for clear sky interpolated to ice sheet grid [W/m2]
       real(wp), dimension(:,:), allocatable :: alb_nir_dir   !! surface albedo for near-infrared radiation for clear sky interpolated to ice sheet grid [W/m2]
@@ -253,6 +254,15 @@ module smb_def
       type(grid_class) :: grid
       type(grid_class) :: grid_latlon
       type(grid_smb_to_cmn_type) :: grid_smb_to_cmn
+
+      ! fields handed on to the coupler, on the coupler grid (where the domain covers it); they persist
+      ! between smb calls (n_year_smb) and are part of the smb restart
+      real(wp), dimension(:,:,:), allocatable :: alb_vis_dir_cmn  !! daily ice sheet albedo, visible direct beam [/] (ni,nj,nday_year)
+      real(wp), dimension(:,:,:), allocatable :: alb_vis_dif_cmn  !! daily ice sheet albedo, visible diffuse [/]
+      real(wp), dimension(:,:,:), allocatable :: alb_nir_dir_cmn  !! daily ice sheet albedo, near infrared direct beam [/]
+      real(wp), dimension(:,:,:), allocatable :: alb_nir_dif_cmn  !! daily ice sheet albedo, near infrared diffuse [/]
+      real(wp), dimension(:,:,:), allocatable :: runoff_ice_cmn   !! monthly ice sheet runoff, time relaxed [kg/s] (ni,nj,nmon_year)
+      real(wp), dimension(:,:,:), allocatable :: melt_ice_cmn     !! monthly ice sheet melt, time relaxed [kg/s]
       type(map_class) :: map_cmn_to_ice
       type(map_class) :: map_to_latlon
       type(map_class) :: map_from_latlon
@@ -351,7 +361,10 @@ module smb_def
       real(wp), dimension(:,:), allocatable :: runoff  !! runoff [kg/m2/s]
       real(wp), dimension(:,:), allocatable :: cod  !! cloud optical depth [/]
       real(wp), dimension(:,:), allocatable :: albedo  !! allwave surface albedo [/]
-      real(wp), dimension(:,:), allocatable :: alb_bg  !! allwave background albedo [/]
+      real(wp), dimension(:,:), allocatable :: alb_bg_vis  !! visible background (ice/bare soil) albedo [/]
+      real(wp), dimension(:,:), allocatable :: alb_bg_nir  !! near-infrared background (ice/bare soil) albedo [/]
+      real(wp), dimension(:,:), allocatable :: alb_bare_vis  !! visible bare soil albedo, from corresponding coupler grid cell [/]
+      real(wp), dimension(:,:), allocatable :: alb_bare_nir  !! near-infrared bare soil albedo, from corresponding coupler grid cell [/]
       real(wp), dimension(:,:), allocatable :: f_ice !! ice cover fraction [1]
       real(wp), dimension(:,:), allocatable :: f_ice_old !! old ice cover fraction [1]
       real(wp), dimension(:,:), allocatable :: dt_snowfree !! cumulated time over the year when snowfree [s]

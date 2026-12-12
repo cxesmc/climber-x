@@ -69,12 +69,8 @@ contains
              enddo
           endif
        enddo
-       ! periodic b.c. 
-       if (k1(1,j).lt.maxk) then
-          do k=k1(1,j),maxk
-             bp(maxi+1,j,k) = bp(1,j,k)
-          enddo
-       endif
+       ! periodic b.c. (whole column, so land/1-layer columns do not leave stale values)
+       bp(maxi+1,j,:) = bp(1,j,:)
     enddo
     !$omp end parallel do
 

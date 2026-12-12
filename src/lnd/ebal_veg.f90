@@ -33,7 +33,6 @@ module ebal_veg_mod
    use lnd_grid, only : npft, nsurf, nveg, nl, z, flag_veg, i_bare, flag_pft
    use lnd_params, only : dt, rdt
    use lnd_params, only : surf_par, l_diurnal_cycle
-   use lnd_params, only : pft_par
    use wiso_params, only : l_wiso, nwiso, i_o18, Rstd
 
    implicit none
@@ -48,7 +47,7 @@ contains
   !   Purpose    :  compute skin temperature and diagnose surface energy fluxes
   !              :  by solving the surface energy balance equation
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine ebal_veg(frac_surf, mask_snow, h_snow, w_snow, lambda_veg, evap_canopy, subl_canopy, &
+  subroutine ebal_veg(frac_surf, mask_snow, h_snow, w_snow, f_sub_soil, lambda_veg, evap_canopy, subl_canopy, &
                      t_skin, t_skin_old, t_soil, tatm, qatm, pressure, swnet, swnet_min, lwdown, &
                      beta_s, r_s, beta_s_can, r_s_can, r_a, r_a_can, &
                      flx_g, dflxg_dT, flx_melt, flx_g_mean, dflxg_dT_mean, flx_melt_mean, t_skin_amp, &
@@ -61,6 +60,7 @@ contains
     integer, intent(in) :: mask_snow
     real(wp), intent(in) :: h_snow
     real(wp), intent(in) :: w_snow
+    real(wp), intent(in) :: f_sub_soil   ! share of the soil-surface evaporation sublimated from a thin snow pack (mask_snow=0)
     real(wp), dimension(:), intent(in) :: frac_surf, evap_canopy, subl_canopy
     real(wp), dimension(0:), intent(in) :: t_soil, lambda_veg
     real(wp), dimension(:), intent(in) :: tatm, qatm, lwdown, swnet, swnet_min
@@ -110,7 +110,7 @@ contains
           if (mask_snow.eq.0) then
             tsoil = t_soil(1) ! first soil layer temperature
             emiss = surf_par%emissivity(n)
-            L_v_skin = Le
+            L_v_skin = Le + f_sub_soil*(Ls-Le)   ! the share taken from a thin snow pack sublimates
             qsat_e(n) = q_sat_w(t_skin_old(n),p)
             dqsatdT_e(n) = dqsat_dT_w(t_skin_old(n),p)
           else
@@ -359,7 +359,7 @@ contains
 
           if (mask_snow.eq.0) then
             tsoil = t_soil(1) ! first soil layer temperature
-            L_v_sur = Le
+            L_v_sur = Le + f_sub_soil*(Ls-Le)   ! the share taken from a thin snow pack sublimates
             qsat_e(n) = q_sat_w(t_skin_old(n),p)
             dqsatdT_e(n) = dqsat_dT_w(t_skin_old(n),p)
             emiss_soil = surf_par%emissivity(i_bare)
@@ -692,7 +692,7 @@ contains
                          num_lh, num_sh, num_sw, num_lw, denom_lh, denom_sh, denom_lw, &
                          f_sh, f_e, f_t, f_le, f_lt, f_lw, lh_ecan, qsat_e, dqsatdT_e, qsat_t, dqsatdT_t, &
                          energy_cons_surf2, &
-                         w_w,w_w_iso,wilt,evap_canopy_iso,subl_canopy_iso, &
+                         w_w,w_w_iso,wilt,root_frac,evap_canopy_iso,subl_canopy_iso, &
                          evap_surface_iso,transpiration_iso,et_iso)
 
     implicit none
@@ -712,6 +712,7 @@ contains
     ! water-isotope siblings (always passed; values are 0 unless l_wiso=.true.)
     real(wp), dimension(:),   intent(in)    :: w_w
     real(wp), dimension(:,:), intent(in)    :: w_w_iso, wilt
+    real(wp), dimension(:,:), intent(in)    :: root_frac   ! actual root distribution, as in soil_hydro
     real(wp), dimension(:,:), intent(in)    :: evap_canopy_iso, subl_canopy_iso
     real(wp), dimension(:,:), intent(inout) :: evap_surface_iso, transpiration_iso, et_iso
 
@@ -788,13 +789,13 @@ contains
             ! transpiration: outflow at root-weighted soil ratio, inflow (condensation) at Rstd
             if (flag_pft(n) .eq. 1) then
               if (transpiration(n) .ge. 0._wp) then
-                wilt_tot = sum(wilt(:,n) * pft_par%root_frac(:,n))
+                wilt_tot = sum(wilt(:,n) * root_frac(:,n))
                 r_xylem(iso) = 0._wp
                 if (wilt_tot.gt.1.e-20_wp) then
                   do k=1,nl
                     if (w_w(k).gt.0._wp) then
                       r_xylem(iso) = r_xylem(iso) &
-                                    + pft_par%root_frac(k,n) * wilt(k,n) * w_w_iso(k,iso)/w_w(k) / wilt_tot
+                                    + root_frac(k,n) * wilt(k,n) * w_w_iso(k,iso)/w_w(k) / wilt_tot
                     endif
                   enddo
                 endif

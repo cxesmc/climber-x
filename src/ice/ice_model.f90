@@ -26,7 +26,7 @@
 module ice_model
     
     use precision, only : wp, sp, dp 
-    use control, only : out_dir
+    use control, only : out_dir, restart_in_dir
     use coords, only : grid_class, grid_init
     use coords, only : map_class, map_init, map_field
     use constants, only : map_gen, constants_phys_const
@@ -34,7 +34,8 @@ module ice_model
     use ice_def, only : ice_class
     use yelmo, only : yelmo_class, yregions_class, yelmo_init_grid, yelmo_init, yelmo_init_state, &
                       yelmo_update, yelmo_end, yelmo_write_init, yelmo_write_reg_init, yelmo_write_reg_step, &
-                      yelmo_write_step_model_metrics, yelmo_restart_write 
+                      yelmo_write_step_model_metrics, yelmo_restart_write
+    use lsf_module, only : LSFinit
     use sicopolis, only : sico_class, sico_init, sico_update, sico_end, sico_write_restart
     use sico_out, only : sico_diag_init, sico_diag
     use ice_id_mod, only : set_ice_id
@@ -59,6 +60,7 @@ module ice_model
     public :: ice_init 
     public :: ice_end 
     public :: ice_write_restart
+    public :: ice_restart_period
 
 contains 
     
@@ -351,8 +353,16 @@ contains
 
                 ! Now initialize remaining Yelmo components
                 ! (set `grid_def="none"` to use the grid definition from above)
-                call yelmo_init(ylmo,par_path,grid_def="none",time=time, &
-                            load_topo=.FALSE.,domain=domain,grid_name=grid%name)
+                ! ctl.ice_restart: Yelmo restarts from the set in restart_in_dir (the file
+                ! ice_write_restart writes); otherwise yelmo.restart of the par file decides.
+                if (l_restart) then
+                    call yelmo_init(ylmo,par_path,grid_def="none",time=time, &
+                                load_topo=.FALSE.,domain=domain,grid_name=grid%name, &
+                                restart=trim(restart_in_dir)//"/ice_yelmo_"//trim(grid%name)//"_restart.nc")
+                else
+                    call yelmo_init(ylmo,par_path,grid_def="none",time=time, &
+                                load_topo=.FALSE.,domain=domain,grid_name=grid%name)
+                end if
 
                 if (.not. ylmo%par%use_restart) then                          
                   ! Define topography based on input data
@@ -368,16 +378,30 @@ contains
                   ylmo%bnd%smb         = 0.0_wp 
                   ylmo%bnd%bmb_shlf    = 0.0_wp 
                   ylmo%bnd%H_sed       = H_sed
+
+                  ! Level-set function from this topography: yelmo_init (load_topo=.FALSE.)
+                  ! initialised it before H_ice and z_bed were set, as for any driver
+                  ! that defines the topography itself (cf. yelmo tests/yelmo_calving.f90)
+                  call LSFinit(ylmo%tpo%now%lsf,ylmo%tpo%now%H_ice,ylmo%bnd%z_bed,ylmo%bnd%z_sl,ylmo%tpo%par%dx)
                 endif
                 
                 ! Allow ice to grow over the whole domain by default
                 ! (later this will be set by ice%mask_extent)
                 ylmo%bnd%mask_ice = 2
 
-                ! Set reference ice thickness and bed elevation to initial one
-                ! (only useful for comparisons, probably not used in climber) 
-                ylmo%bnd%H_ice_ref   = ylmo%tpo%now%H_ice 
-                ylmo%bnd%z_bed_ref   = ylmo%bnd%z_bed 
+                ! Reference ice thickness and bed elevation: the initial ones of the
+                ! run that started from cold (only useful for comparisons, probably not
+                ! used in climber). Yelmo resets them to its present-day data on a
+                ! restart, so take them back from the restart file.
+                if (ylmo%par%use_restart) then
+                  call nc_read(trim(ylmo%par%restart),"H_ice_ref",ylmo%bnd%H_ice_ref, &
+                    start=[1,1,1],count=[size(ylmo%bnd%H_ice_ref,1),size(ylmo%bnd%H_ice_ref,2),1])
+                  call nc_read(trim(ylmo%par%restart),"z_bed_ref",ylmo%bnd%z_bed_ref, &
+                    start=[1,1,1],count=[size(ylmo%bnd%H_ice_ref,1),size(ylmo%bnd%H_ice_ref,2),1])
+                else
+                  ylmo%bnd%H_ice_ref = ylmo%tpo%now%H_ice 
+                  ylmo%bnd%z_bed_ref = ylmo%bnd%z_bed 
+                endif
 
 
                 ! Report where CLIMBER-X's own physical constants differ from
@@ -1001,5 +1025,23 @@ contains
         return 
 
     end subroutine yelmo_write_step_2D
+
+    integer function ice_restart_period(model,idx_dom)
+        ! Multi-year cadence [years] of the ice model's internal recomputations, which
+        ! restart years must be a multiple of to reproduce the continuous run (1 if none).
+
+        implicit none
+
+        character(len=*), intent(IN) :: model
+        integer,          intent(IN) :: idx_dom
+
+        ice_restart_period = 1
+        if (trim(model).eq."sico" .and. allocated(sico_doms)) then
+            if (idx_dom.lt.1 .or. idx_dom.gt.size(sico_doms)) return
+            ! marginal ring and coastal distance for the discharge parameterisation
+            ice_restart_period = max(1,nint(sico_doms(idx_dom)%par%dtime_mar_coa))
+        endif
+
+    end function ice_restart_period
 
 end module ice_model

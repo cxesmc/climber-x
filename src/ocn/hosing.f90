@@ -228,6 +228,7 @@ contains
     !---- Hosing mask ----
 
     allocate(mask(maxi,maxj))
+    mask(:,:) = 0._wp
 
     if (l_hosing_mask_from_file) then
  
@@ -295,6 +296,7 @@ contains
     else
       ! compensation over specific region
 
+      mask(:,:) = 0._wp
       do j=1,maxj
         do i=1,maxi
           if (lon(i).ge.lon_min_hosing_comp .and. lon(i).le.lon_max_hosing_comp .and. lat(j).ge.lat_min_hosing_comp .and. lat(j).le.lat_max_hosing_comp) then

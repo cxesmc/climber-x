@@ -97,6 +97,11 @@ module smb_params
   integer :: i_z_sur_eff
   real(wp) :: alpha_zstd
 
+  character (len=256) :: alb_bare_file
+  logical :: l_uniform_bare_alb
+  logical :: l_uniform_bare_alb_polar
+
+
   ! PDD parameters
   type pdd_par_type
     integer :: i_ablation
@@ -166,7 +171,11 @@ module smb_params
     integer :: i_alb_ice
     integer :: i_alb_ice_margin
 
-    real(wp) :: alb_soil
+    real(wp) :: alb_bare_vis_u
+    real(wp) :: alb_bare_nir_u
+    real(wp) :: alb_bare_vis_polar
+    real(wp) :: alb_bare_nir_polar
+
     real(wp) :: alb_firn
     real(wp) :: alb_ice_const
     real(wp) :: alb_ice_margin_const
@@ -210,7 +219,6 @@ contains
 
     ! read smb parameter file
     call smb_par_load(trim(out_dir)//"/smb_par.nml")
-
 
     return
 
@@ -294,6 +302,10 @@ subroutine smb_par_load(filename)
     call nml_read(filename,"smb_par","l_neutral" ,l_neutral)
     call nml_read(filename,"smb_par","l_dew" ,l_dew)
 
+    call nml_read(filename,"smb_par","alb_bare_file" , alb_bare_file)
+    call nml_read(filename,"smb_par","l_uniform_bare_alb" , l_uniform_bare_alb)
+    call nml_read(filename,"smb_par","l_uniform_bare_alb_polar" , l_uniform_bare_alb_polar)
+
     call nml_read(filename,"smb_par","rho_snow" ,snow_par%rho )
     call nml_read(filename,"smb_par","lambda_snow" ,snow_par%lambda)
     call nml_read(filename,"smb_par","lsnow_aging" ,snow_par%lsnow_aging )
@@ -328,7 +340,10 @@ subroutine smb_par_load(filename)
     call nml_read(filename,"smb_par","z0m_ice" ,surf_par%z0m_ice)
     call nml_read(filename,"smb_par","i_alb_ice" ,surf_par%i_alb_ice)
     call nml_read(filename,"smb_par","i_alb_ice_margin" ,surf_par%i_alb_ice_margin)
-    call nml_read(filename,"smb_par","alb_soil" ,surf_par%alb_soil)
+    call nml_read(filename,"smb_par","alb_bare_vis_u" ,surf_par%alb_bare_vis_u)
+    call nml_read(filename,"smb_par","alb_bare_nir_u" ,surf_par%alb_bare_nir_u)
+    call nml_read(filename,"smb_par","alb_bare_vis_polar" ,surf_par%alb_bare_vis_polar)
+    call nml_read(filename,"smb_par","alb_bare_nir_polar" ,surf_par%alb_bare_nir_polar)
     call nml_read(filename,"smb_par","alb_firn" ,surf_par%alb_firn)
     call nml_read(filename,"smb_par","alb_ice_const" ,surf_par%alb_ice_const)
     call nml_read(filename,"smb_par","alb_ice_margin_const" ,surf_par%alb_ice_margin_const)

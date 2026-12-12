@@ -32,7 +32,7 @@ module soil_hydro_mod
   use lnd_grid, only : dz, rdz_neg, rdz_pos, nl
   use lnd_grid, only : nsurf, nveg, npft, nsoil, flag_veg, is_veg, flag_pft
   use lnd_params, only : dt, rdt
-  use lnd_params, only : pft_par, hydro_par, snow_par
+  use lnd_params, only : hydro_par, snow_par
   use tridiag, only : tridiag_solve
   use wiso_params, only : l_wiso, nwiso, i_o18, Rstd
 
@@ -48,8 +48,8 @@ contains
   !   Purpose    :  update soil liquid water content
   !              :  by solving the tridiagonal system
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine soil_hydro(frac_surf,mask_snow,theta_sat,k_sat,k_exp,psi_exp,kappa_int,psi, &
-                       transpiration,evap_surface,infiltration,wilt, &
+  subroutine soil_hydro(frac_surf,mask_snow,f_sub_soil,theta_sat,k_sat,k_exp,psi_exp,kappa_int,psi, &
+                       transpiration,evap_surface,infiltration,wilt,root_frac, &
                        w_snow,w_w,w_i,theta_w,theta_i,theta,theta_w_cum,theta_i_cum,theta_fire_cum, &
                        drainage,runoff_exc, &
                        transpiration_iso,evap_surface_iso,infiltration_iso, &
@@ -58,12 +58,14 @@ contains
     implicit none
 
     integer, intent(inout) :: mask_snow
+    real(wp), intent(in) :: f_sub_soil   ! share of the soil-surface evaporation sublimated from a thin snow pack (mask_snow=0)
     real(wp), dimension(:), intent(in) :: frac_surf
     real(wp), intent(in) :: infiltration
     real(wp), dimension(:), intent(in) :: theta_sat, k_sat, kappa_int, psi
     integer, dimension(:), intent(in) :: psi_exp, k_exp
     real(wp), dimension(:), intent(in) :: transpiration, evap_surface
     real(wp), dimension(:,:), intent(in) :: wilt
+    real(wp), dimension(:,:), intent(in) :: root_frac   ! actual root distribution (adjusted to the active layer if lroot_frac)
     real(wp), intent(inout) :: w_snow
     real(wp), dimension(:), intent(inout) :: w_w, w_i, theta_w, theta_i, theta, theta_w_cum, theta_i_cum
     real(wp), intent(inout) :: theta_fire_cum
@@ -122,25 +124,25 @@ contains
     do n=1,nveg
      if( frac_surf(n) .gt. 0._wp ) then
       ! evaporation from or dew deposition to first soil layer
-      if(mask_snow .eq. 0) then ! no snow
-       e(1) = e(1) + evap_surface(n) * frac_surf(n)/f_veg
+      if(mask_snow .eq. 0) then ! no explicit snow layer, the share f_sub_soil comes from the thin snow pack (surface_hydrology)
+       e(1) = e(1) + (1._wp-f_sub_soil) * evap_surface(n) * frac_surf(n)/f_veg
        if (l_wiso) then
          do iso=1,nwiso
-           e_iso(1,iso) = e_iso(1,iso) + evap_surface_iso(n,iso) * frac_surf(n)/f_veg
+           e_iso(1,iso) = e_iso(1,iso) + (1._wp-f_sub_soil) * evap_surface_iso(n,iso) * frac_surf(n)/f_veg
          enddo
        endif
       endif
       ! transpiration from vegetation
       if( flag_pft(n) .eq. 1 ) then
-       wilt_tot = sum(wilt(:,n) * pft_par%root_frac(:,n))
+       wilt_tot = sum(wilt(:,n) * root_frac(:,n))
        do k=1,nl
         e(k) = e(k) &
-             + (transpiration(n) * pft_par%root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) & ! kg/m2/s
+             + (transpiration(n) * root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) & ! kg/m2/s
              * frac_surf(n)/f_veg
         if (l_wiso) then
           do iso=1,nwiso
             e_iso(k,iso) = e_iso(k,iso) &
-                         + (transpiration_iso(n,iso) * pft_par%root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) &
+                         + (transpiration_iso(n,iso) * root_frac(k,n) * wilt(k,n) / max(1.d-20,wilt_tot)) &
                          * frac_surf(n)/f_veg
           enddo
         endif
