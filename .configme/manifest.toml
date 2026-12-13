@@ -1,8 +1,8 @@
 # configme manifest for climber-x.
 package = "climber-x"
 deps = [
-    "fesm-utils:dev",
-    "yelmo:dev",
+    "fesm-utils:v1.6",
+    "yelmo:v2.5",
     "vilma2:v0.2.0",
     "bgc",
     "vilma1:@machine",
