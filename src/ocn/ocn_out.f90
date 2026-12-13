@@ -1184,52 +1184,73 @@ contains
     real(wp) :: alpha2d(maxi,maxj), beta2d(maxi,maxj)   ! surface thermal/haline expansion coefficients, precomputed once per call and reused in all buoyancy diagnostics
     real(wp) :: ou_g, ou_ip, ou_a                       ! scratch for fused overturning streamfunction
     real(wp), allocatable, dimension(:,:,:) :: rho
+    ! per-row partial sums of the global/basin diagnostics (row index j last)
+    real(wp) :: sum_2d_r(n_tracers_ocn,maxj)
+    real(wp) :: sum_3d_r(n_tracers_ocn,maxj)
+    real(wp) :: ohc_r(6,maxj)
+    real(wp) :: ohc700_r(6,maxj)
+    real(wp) :: ohc2000_r(6,maxj)
+    real(wp) :: tdocn_r(maxj)
+    real(wp) :: tdocn_atl_r(maxj)
+    real(wp) :: tdocn_pac_r(maxj)
+    real(wp) :: tdocn_ind_r(maxj)
+    real(wp) :: tdocn_so_r(maxj)
+    real(wp) :: sdocn_r(maxj)
+    real(wp) :: sdocn_atl_r(maxj)
+    real(wp) :: sdocn_pac_r(maxj)
+    real(wp) :: sdocn_ind_r(maxj)
+    real(wp) :: sdocn_so_r(maxj)
+    real(wp) :: ocnvol_tot_r(maxj)
+    real(wp) :: ocnvol_atl_r(maxj)
+    real(wp) :: ocnvol_pac_r(maxj)
+    real(wp) :: ocnvol_ind_r(maxj)
+    real(wp) :: ocnvol_so_r(maxj)
+    real(wp) :: global_cons_r(maxj)
+    real(wp) :: global_age_r(maxj)
+    real(wp) :: global_dye_r(maxj)
+    real(wp) :: global_cfc11_r(maxj)
+    real(wp) :: global_cfc12_r(maxj)
+    real(wp) :: rsl_steric_r(maxj)
+    real(wp) :: rsl_mass_r(maxj)
+    real(wp) :: fw_r(10,maxj)
+    real(wp) :: fw_corr_r(10,maxj)
+    real(wp) :: fw_noise_r(maxj)
+    real(wp) :: p_e_sic_r(10,maxj)
+    real(wp) :: runoff_r(10,maxj)
+    real(wp) :: runoff_veg_r(10,maxj)
+    real(wp) :: runoff_ice_r(10,maxj)
+    real(wp) :: runoff_lake_r(10,maxj)
+    real(wp) :: icemelt_r(10,maxj)
+    real(wp) :: calving_r(10,maxj)
+    real(wp) :: bmelt_r(10,maxj)
+    real(wp) :: fw_dhdt_ice_r(10,maxj)
+    real(wp) :: vsf_r(10,maxj)
+    real(wp) :: flx_r(10,maxj)
+    real(wp) :: buoyT_r(maxj)
+    real(wp) :: buoyS_r(maxj)
+    real(wp) :: buoyT_N_r(maxj)
+    real(wp) :: buoyS_N_r(maxj)
+    real(wp) :: buoyT_tr_r(maxj)
+    real(wp) :: buoyS_tr_r(maxj)
+    real(wp) :: buoyT_S_r(maxj)
+    real(wp) :: buoyS_S_r(maxj)
+    real(wp) :: area_b_r(maxj)
+    real(wp) :: area_n_r(maxj)
+    real(wp) :: area_n3_r(maxj)
+    real(wp) :: rho_b2_r(maxj)
+    real(wp) :: rho_n2_r(maxj)
+    real(wp) :: rho_n3_r(maxj)
+    real(wp) :: rhoT_b2_r(maxj)
+    real(wp) :: rhoT_n2_r(maxj)
+    real(wp) :: rhoT_n3_r(maxj)
+    real(wp) :: rhoS_b2_r(maxj)
+    real(wp) :: rhoS_n2_r(maxj)
+    real(wp) :: rhoS_n3_r(maxj)
 
 
     ! current index
     y = y_out_ts_clim
 
-    sum_2d = 0.0
-    sum_3d = 0._wp
-    ohc = 0._wp
-    ohc700 = 0._wp
-    ohc2000 = 0._wp
-    tdocn = 0._wp
-    tdocn_atl = 0._wp
-    tdocn_pac = 0._wp
-    tdocn_ind = 0._wp
-    tdocn_so = 0._wp
-    sdocn = 0._wp
-    sdocn_atl = 0._wp
-    sdocn_pac = 0._wp
-    sdocn_ind = 0._wp
-    sdocn_so = 0._wp
-    ocnvol_tot = 0._wp
-    ocnvol_atl = 0._wp
-    ocnvol_pac = 0._wp
-    ocnvol_ind = 0._wp
-    ocnvol_so = 0._wp
-    global_cons = 0._wp
-    global_age = 0._wp
-    global_dye = 0._wp
-    global_cfc11 = 0.0_wp
-    global_cfc12 = 0.0_wp
-    rsl_steric = 0._wp
-    rsl_mass = 0._wp
-    fw = 0._wp
-    fw_corr = 0._wp
-    fw_noise = 0._wp
-    p_e_sic = 0._wp
-    runoff = 0._wp
-    runoff_veg = 0._wp
-    runoff_ice = 0._wp
-    runoff_lake = 0._wp
-    icemelt = 0._wp
-    calving = 0._wp
-    bmelt = 0._wp
-    fw_dhdt_ice = 0._wp
-    vsf = 0._wp
-    flx = 0._wp
     hft = 0._wp
     hfp = 0._wp
     hfa = 0._wp    
@@ -1242,28 +1263,6 @@ contains
     fwtz = 0._wp
     fwpz = 0._wp
     fwaz = 0._wp
-    ! global buoyancy flux accumulators (folded into the main loop below)
-    buoyT = 0._wp
-    buoyS = 0._wp
-    buoyT_N = 0._wp
-    buoyS_N = 0._wp
-    buoyT_tr = 0._wp
-    buoyS_tr = 0._wp
-    buoyT_S = 0._wp
-    buoyS_S = 0._wp
-    ! Atlantic meridional density gradient (Bonan 2022) accumulators (folded into the main loop below)
-    area_b = 0._wp
-    area_n = 0._wp
-    area_n3 = 0._wp
-    rho_b2 = 0._wp
-    rho_n2 = 0._wp
-    rho_n3 = 0._wp
-    rhoT_b2 = 0._wp
-    rhoT_n2 = 0._wp
-    rhoT_n3 = 0._wp
-    rhoS_b2 = 0._wp
-    rhoS_n2 = 0._wp
-    rhoS_n3 = 0._wp
 
     if (year.eq.1 .and. time_soy_ocn) then
       rsl_hosing = 0._wp
@@ -1275,15 +1274,73 @@ contains
       rho_0 = ocn%rho
     endif
 
-    !$omp parallel do collapse(2) private(i,j,k,l,ocnvol,tv2,tv3,bmask,bmask2,area_ij) &
-    !$omp reduction(+:sum_2d,sum_3d,ohc,ohc700,ohc2000,tdocn,tdocn_atl,tdocn_pac,tdocn_ind,tdocn_so,sdocn,sdocn_atl,sdocn_pac,sdocn_ind,sdocn_so,ocnvol_tot) &
-    !$omp reduction(+:ocnvol_atl,ocnvol_pac,ocnvol_ind,ocnvol_so,global_cons,global_age,global_dye,global_cfc11,global_cfc12) &
-    !$omp reduction(+:rsl_steric,rsl_mass,fw,fw_corr,fw_noise,p_e_sic,runoff,runoff_veg,runoff_ice,runoff_lake,icemelt,calving,bmelt,fw_dhdt_ice,vsf,flx) &
-    !$omp reduction(+:hft,hfp,hfa,hftz,hfpz,hfaz,fwt,fwp,fwa,fwtz,fwpz,fwaz) &
-    !$omp reduction(+:buoyT,buoyS,buoyT_N,buoyS_N,buoyT_tr,buoyS_tr,buoyT_S,buoyS_S) &
-    !$omp reduction(+:area_b,area_n,area_n3,rho_b2,rho_n2,rho_n3,rhoT_b2,rhoT_n2,rhoT_n3,rhoS_b2,rhoS_n2,rhoS_n3)
-    do i=1,maxi
-      do j=1,maxj
+    sum_2d_r = 0._wp
+    sum_3d_r = 0._wp
+    ohc_r = 0._wp
+    ohc700_r = 0._wp
+    ohc2000_r = 0._wp
+    tdocn_r = 0._wp
+    tdocn_atl_r = 0._wp
+    tdocn_pac_r = 0._wp
+    tdocn_ind_r = 0._wp
+    tdocn_so_r = 0._wp
+    sdocn_r = 0._wp
+    sdocn_atl_r = 0._wp
+    sdocn_pac_r = 0._wp
+    sdocn_ind_r = 0._wp
+    sdocn_so_r = 0._wp
+    ocnvol_tot_r = 0._wp
+    ocnvol_atl_r = 0._wp
+    ocnvol_pac_r = 0._wp
+    ocnvol_ind_r = 0._wp
+    ocnvol_so_r = 0._wp
+    global_cons_r = 0._wp
+    global_age_r = 0._wp
+    global_dye_r = 0._wp
+    global_cfc11_r = 0._wp
+    global_cfc12_r = 0._wp
+    rsl_steric_r = 0._wp
+    rsl_mass_r = 0._wp
+    fw_r = 0._wp
+    fw_corr_r = 0._wp
+    fw_noise_r = 0._wp
+    p_e_sic_r = 0._wp
+    runoff_r = 0._wp
+    runoff_veg_r = 0._wp
+    runoff_ice_r = 0._wp
+    runoff_lake_r = 0._wp
+    icemelt_r = 0._wp
+    calving_r = 0._wp
+    bmelt_r = 0._wp
+    fw_dhdt_ice_r = 0._wp
+    vsf_r = 0._wp
+    flx_r = 0._wp
+    buoyT_r = 0._wp
+    buoyS_r = 0._wp
+    buoyT_N_r = 0._wp
+    buoyS_N_r = 0._wp
+    buoyT_tr_r = 0._wp
+    buoyS_tr_r = 0._wp
+    buoyT_S_r = 0._wp
+    buoyS_S_r = 0._wp
+    area_b_r = 0._wp
+    area_n_r = 0._wp
+    area_n3_r = 0._wp
+    rho_b2_r = 0._wp
+    rho_n2_r = 0._wp
+    rho_n3_r = 0._wp
+    rhoT_b2_r = 0._wp
+    rhoT_n2_r = 0._wp
+    rhoT_n3_r = 0._wp
+    rhoS_b2_r = 0._wp
+    rhoS_n2_r = 0._wp
+    rhoS_n3_r = 0._wp
+
+    ! per-row partial sums: each row j is summed by one thread over i in fixed order, the rows are added
+    ! after the loop; results do not depend on the number of OpenMP threads (was a reduction(+))
+    !$omp parallel do private(i,k,kr,l,ocnvol,tv2,tv3,bmask,bmask2,area_ij)
+    do j=1,maxj
+      do i=1,maxi
         bmask = basin_mask(i,j)
         bmask2 = basin_mask2(i,j)
         if (ocn%f_ocn(i,j).gt.0._wp) then
@@ -1298,243 +1355,243 @@ contains
           endif
           ! global buoyancy flux (folded in from a former separate full-grid loop); uses precomputed alpha2d/beta2d
           ! thermal component
-          buoyT = buoyT + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt  ! m/s2 * kg*K/J * J/s/m2 * kg/m3/K * m3/kg * m2 *s = kg*m/s2 = N
+          buoyT_r(j) = buoyT_r(j) + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt  ! m/s2 * kg*K/J * J/s/m2 * kg/m3/K * m3/kg * m2 *s = kg*m/s2 = N
           if (lat(j).gt.30._wp) then
-            buoyT_N = buoyT_N + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt
+            buoyT_N_r(j) = buoyT_N_r(j) + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt
           endif
           if (lat(j).lt.-30._wp) then
-            buoyT_S = buoyT_S + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt
+            buoyT_S_r(j) = buoyT_S_r(j) + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt
           endif
           if (lat(j).gt.-30._wp .and. lat(j).lt.30._wp) then
-            buoyT_tr = buoyT_tr + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt
+            buoyT_tr_r(j) = buoyT_tr_r(j) + g/cap_w*ocn%flx(i,j)*alpha2d(i,j)/rho0*ocn%grid%ocn_area(i,j)*dt
           endif
           ! haline component
           if (i_fwf_buoy.eq.1) then
-            buoyS = buoyS + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt  ! m/s2 * kg/m2/s kg/m3/psu * m3/kg * psu * m2 *s = kg*m/s2 = N
+            buoyS_r(j) = buoyS_r(j) + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt  ! m/s2 * kg/m2/s kg/m3/psu * m3/kg * psu * m2 *s = kg*m/s2 = N
             if (lat(j).gt.30._wp) then
-              buoyS_N = buoyS_N + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt
+              buoyS_N_r(j) = buoyS_N_r(j) + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt
             endif
             if (lat(j).lt.-30._wp) then
-              buoyS_S = buoyS_S + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt
+              buoyS_S_r(j) = buoyS_S_r(j) + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt
             endif
             if (lat(j).gt.-30._wp .and. lat(j).lt.30._wp) then
-              buoyS_tr = buoyS_tr + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt
+              buoyS_tr_r(j) = buoyS_tr_r(j) + g*ocn%fw_corr(i,j)*beta2d(i,j)*ocn%saln0/rho_w*ocn%grid%ocn_area(i,j)*dt
             endif
           else if (i_fwf_buoy.eq.2) then
-            buoyS = buoyS + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt  ! m/s2 * m/s*psu * kg/m3/psu * m2 *s = kg*m/s2 = N
+            buoyS_r(j) = buoyS_r(j) + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt  ! m/s2 * m/s*psu * kg/m3/psu * m2 *s = kg*m/s2 = N
             if (lat(j).gt.30._wp) then
-              buoyS_N = buoyS_N + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt
+              buoyS_N_r(j) = buoyS_N_r(j) + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt
             endif
             if (lat(j).lt.-30._wp) then
-              buoyS_S = buoyS_S + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt
+              buoyS_S_r(j) = buoyS_S_r(j) + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt
             endif
             if (lat(j).gt.-30._wp .and. lat(j).lt.30._wp) then
-              buoyS_tr = buoyS_tr + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt
+              buoyS_tr_r(j) = buoyS_tr_r(j) + g*ocn%flx_sur(i,j,2)*beta2d(i,j)*ocn%grid%ocn_area(i,j)*dt
             endif
           endif
           ! mean SST and SSS
           do l=1,n_tracers_ocn
-            sum_2d(l) = sum_2d(l) + ocn%ts(i,j,maxk,l)*dx(j)*dy*ocn%f_ocn(i,j)
+            sum_2d_r(l,j) = sum_2d_r(l,j) + ocn%ts(i,j,maxk,l)*dx(j)*dy*ocn%f_ocn(i,j)
           enddo
           ! freshwater and heat fluxes (1=global, 2=Atlantic, 3=Pacific, 4=Indian, 5=Southern)
           ! Global ocean
-          fw(1) = fw(1) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))  ! kg/m2/s * m2 = kg/s
-          fw_corr(1) = fw_corr(1) + (ocn%fw_corr(i,j)*ocn%grid%ocn_area(i,j))  ! kg/m2/s * m2 = kg/s
-          fw_noise = fw_noise + (ocn%fw_noise(i,j)*ocn%grid%ocn_area(i,j))  ! kg/m2/s * m2 = kg/s
-          p_e_sic(1) = p_e_sic(1) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          runoff(1) = runoff(1) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          runoff_veg(1) = runoff_veg(1) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          runoff_ice(1) = runoff_ice(1) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          runoff_lake(1) = runoff_lake(1) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          calving(1) = calving(1) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          bmelt(1) = bmelt(1) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          icemelt(1) = icemelt(1) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          fw_dhdt_ice(1) = fw_dhdt_ice(1) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-          vsf(1) = vsf(1) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-          flx(1) = flx(1) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))   ! W/m2 * m2 = W
+          fw_r(1,j) = fw_r(1,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))  ! kg/m2/s * m2 = kg/s
+          fw_corr_r(1,j) = fw_corr_r(1,j) + (ocn%fw_corr(i,j)*ocn%grid%ocn_area(i,j))  ! kg/m2/s * m2 = kg/s
+          fw_noise_r(j) = fw_noise_r(j) + (ocn%fw_noise(i,j)*ocn%grid%ocn_area(i,j))  ! kg/m2/s * m2 = kg/s
+          p_e_sic_r(1,j) = p_e_sic_r(1,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          runoff_r(1,j) = runoff_r(1,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          runoff_veg_r(1,j) = runoff_veg_r(1,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          runoff_ice_r(1,j) = runoff_ice_r(1,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          runoff_lake_r(1,j) = runoff_lake_r(1,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          calving_r(1,j) = calving_r(1,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          bmelt_r(1,j) = bmelt_r(1,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          icemelt_r(1,j) = icemelt_r(1,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          fw_dhdt_ice_r(1,j) = fw_dhdt_ice_r(1,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+          vsf_r(1,j) = vsf_r(1,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+          flx_r(1,j) = flx_r(1,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))   ! W/m2 * m2 = W
           ! Atlantic basin cells
           if (bmask.eq.i_atlantic) then
-            fw(2) = fw(2) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-            p_e_sic(2) = p_e_sic(2) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff(2) = runoff(2) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_veg(2) = runoff_veg(2) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_ice(2) = runoff_ice(2) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_lake(2) = runoff_lake(2) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            calving(2) = calving(2) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            bmelt(2) = bmelt(2) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            icemelt(2) = icemelt(2) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            fw_dhdt_ice(2) = fw_dhdt_ice(2) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            vsf(2) = vsf(2) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-            flx(2) = flx(2) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+            fw_r(2,j) = fw_r(2,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+            p_e_sic_r(2,j) = p_e_sic_r(2,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_r(2,j) = runoff_r(2,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_veg_r(2,j) = runoff_veg_r(2,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_ice_r(2,j) = runoff_ice_r(2,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_lake_r(2,j) = runoff_lake_r(2,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            calving_r(2,j) = calving_r(2,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            bmelt_r(2,j) = bmelt_r(2,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            icemelt_r(2,j) = icemelt_r(2,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            fw_dhdt_ice_r(2,j) = fw_dhdt_ice_r(2,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            vsf_r(2,j) = vsf_r(2,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+            flx_r(2,j) = flx_r(2,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             if (lat(j).gt.0._wp) then
               ! North Atlantic (north of the equator)
-              fw(8) = fw(8) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-              p_e_sic(8) = p_e_sic(8) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff(8) = runoff(8) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_veg(8) = runoff_veg(8) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_ice(8) = runoff_ice(8) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_lake(8) = runoff_lake(8) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              calving(8) = calving(8) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              bmelt(8) = bmelt(8) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              icemelt(8) = icemelt(8) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              fw_dhdt_ice(8) = fw_dhdt_ice(8) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              vsf(8) = vsf(8) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-              flx(8) = flx(8) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+              fw_r(8,j) = fw_r(8,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+              p_e_sic_r(8,j) = p_e_sic_r(8,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_r(8,j) = runoff_r(8,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_veg_r(8,j) = runoff_veg_r(8,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_ice_r(8,j) = runoff_ice_r(8,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_lake_r(8,j) = runoff_lake_r(8,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              calving_r(8,j) = calving_r(8,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              bmelt_r(8,j) = bmelt_r(8,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              icemelt_r(8,j) = icemelt_r(8,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              fw_dhdt_ice_r(8,j) = fw_dhdt_ice_r(8,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              vsf_r(8,j) = vsf_r(8,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+              flx_r(8,j) = flx_r(8,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             endif
             if (lat(j).gt.30._wp) then
               ! North Atlantic north of 30N
-              fw(6) = fw(6) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-              p_e_sic(6) = p_e_sic(6) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff(6) = runoff(6) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_veg(6) = runoff_veg(6) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_ice(6) = runoff_ice(6) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_lake(6) = runoff_lake(6) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              calving(6) = calving(6) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              bmelt(6) = bmelt(6) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              icemelt(6) = icemelt(6) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              fw_dhdt_ice(6) = fw_dhdt_ice(6) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              vsf(6) = vsf(6) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-              flx(6) = flx(6) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+              fw_r(6,j) = fw_r(6,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+              p_e_sic_r(6,j) = p_e_sic_r(6,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_r(6,j) = runoff_r(6,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_veg_r(6,j) = runoff_veg_r(6,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_ice_r(6,j) = runoff_ice_r(6,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_lake_r(6,j) = runoff_lake_r(6,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              calving_r(6,j) = calving_r(6,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              bmelt_r(6,j) = bmelt_r(6,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              icemelt_r(6,j) = icemelt_r(6,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              fw_dhdt_ice_r(6,j) = fw_dhdt_ice_r(6,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              vsf_r(6,j) = vsf_r(6,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+              flx_r(6,j) = flx_r(6,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             endif
             if (lat(j).gt.50._wp) then
               ! North Atlantic north of 50N
-              fw(7) = fw(7) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-              p_e_sic(7) = p_e_sic(7) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff(7) = runoff(7) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_veg(7) = runoff_veg(7) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_ice(7) = runoff_ice(7) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_lake(7) = runoff_lake(7) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              calving(7) = calving(7) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              bmelt(7) = bmelt(7) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              icemelt(7) = icemelt(7) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              fw_dhdt_ice(7) = fw_dhdt_ice(7) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              vsf(7) = vsf(7) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-              flx(7) = flx(7) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+              fw_r(7,j) = fw_r(7,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+              p_e_sic_r(7,j) = p_e_sic_r(7,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_r(7,j) = runoff_r(7,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_veg_r(7,j) = runoff_veg_r(7,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_ice_r(7,j) = runoff_ice_r(7,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_lake_r(7,j) = runoff_lake_r(7,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              calving_r(7,j) = calving_r(7,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              bmelt_r(7,j) = bmelt_r(7,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              icemelt_r(7,j) = icemelt_r(7,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              fw_dhdt_ice_r(7,j) = fw_dhdt_ice_r(7,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              vsf_r(7,j) = vsf_r(7,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+              flx_r(7,j) = flx_r(7,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             endif
             if (lat(j).gt.55._wp) then
               ! North Atlantic north of 55N
-              fw(9) = fw(9) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-              p_e_sic(9) = p_e_sic(9) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff(9) = runoff(9) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_veg(9) = runoff_veg(9) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_ice(9) = runoff_ice(9) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_lake(9) = runoff_lake(9) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              calving(9) = calving(9) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              bmelt(9) = bmelt(9) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              icemelt(9) = icemelt(9) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              fw_dhdt_ice(9) = fw_dhdt_ice(9) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              vsf(9) = vsf(9) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-              flx(9) = flx(9) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+              fw_r(9,j) = fw_r(9,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+              p_e_sic_r(9,j) = p_e_sic_r(9,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_r(9,j) = runoff_r(9,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_veg_r(9,j) = runoff_veg_r(9,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_ice_r(9,j) = runoff_ice_r(9,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_lake_r(9,j) = runoff_lake_r(9,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              calving_r(9,j) = calving_r(9,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              bmelt_r(9,j) = bmelt_r(9,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              icemelt_r(9,j) = icemelt_r(9,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              fw_dhdt_ice_r(9,j) = fw_dhdt_ice_r(9,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              vsf_r(9,j) = vsf_r(9,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+              flx_r(9,j) = flx_r(9,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             endif
             ! Pacific basin cells
           else if (bmask.eq.i_pacific) then
-            fw(3) = fw(3) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-            p_e_sic(3) = p_e_sic(3) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff(3) = runoff(3) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_veg(3) = runoff_veg(3) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_ice(3) = runoff_ice(3) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_lake(3) = runoff_lake(3) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            calving(3) = calving(3) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            bmelt(3) = bmelt(3) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            icemelt(3) = icemelt(3) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            fw_dhdt_ice(3) = fw_dhdt_ice(3) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            vsf(3) = vsf(3) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-            flx(3) = flx(3) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+            fw_r(3,j) = fw_r(3,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+            p_e_sic_r(3,j) = p_e_sic_r(3,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_r(3,j) = runoff_r(3,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_veg_r(3,j) = runoff_veg_r(3,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_ice_r(3,j) = runoff_ice_r(3,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_lake_r(3,j) = runoff_lake_r(3,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            calving_r(3,j) = calving_r(3,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            bmelt_r(3,j) = bmelt_r(3,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            icemelt_r(3,j) = icemelt_r(3,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            fw_dhdt_ice_r(3,j) = fw_dhdt_ice_r(3,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            vsf_r(3,j) = vsf_r(3,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+            flx_r(3,j) = flx_r(3,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             ! Indian basin cells
           else if (bmask.eq.i_indian) then
-            fw(4) = fw(4) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-            p_e_sic(4) = p_e_sic(4) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff(4) = runoff(4) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_veg(4) = runoff_veg(4) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_ice(4) = runoff_ice(4) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_lake(4) = runoff_lake(4) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            calving(4) = calving(4) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            bmelt(4) = bmelt(4) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            icemelt(4) = icemelt(4) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            fw_dhdt_ice(4) = fw_dhdt_ice(4) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            vsf(4) = vsf(4) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-            flx(4) = flx(4) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+            fw_r(4,j) = fw_r(4,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+            p_e_sic_r(4,j) = p_e_sic_r(4,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_r(4,j) = runoff_r(4,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_veg_r(4,j) = runoff_veg_r(4,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_ice_r(4,j) = runoff_ice_r(4,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_lake_r(4,j) = runoff_lake_r(4,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            calving_r(4,j) = calving_r(4,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            bmelt_r(4,j) = bmelt_r(4,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            icemelt_r(4,j) = icemelt_r(4,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            fw_dhdt_ice_r(4,j) = fw_dhdt_ice_r(4,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            vsf_r(4,j) = vsf_r(4,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+            flx_r(4,j) = flx_r(4,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             ! Southern basin cells
           else if (bmask.eq.i_southern) then
-            fw(5) = fw(5) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-            p_e_sic(5) = p_e_sic(5) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff(5) = runoff(5) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_veg(5) = runoff_veg(5) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_ice(5) = runoff_ice(5) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            runoff_lake(5) = runoff_lake(5) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            calving(5) = calving(5) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            bmelt(5) = bmelt(5) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            icemelt(5) = icemelt(5) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            fw_dhdt_ice(5) = fw_dhdt_ice(5) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-            vsf(5) = vsf(5) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-            flx(5) = flx(5) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+            fw_r(5,j) = fw_r(5,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+            p_e_sic_r(5,j) = p_e_sic_r(5,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_r(5,j) = runoff_r(5,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_veg_r(5,j) = runoff_veg_r(5,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_ice_r(5,j) = runoff_ice_r(5,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            runoff_lake_r(5,j) = runoff_lake_r(5,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            calving_r(5,j) = calving_r(5,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            bmelt_r(5,j) = bmelt_r(5,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            icemelt_r(5,j) = icemelt_r(5,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            fw_dhdt_ice_r(5,j) = fw_dhdt_ice_r(5,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+            vsf_r(5,j) = vsf_r(5,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+            flx_r(5,j) = flx_r(5,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             if (lat(j).lt.-60._wp) then
               ! Southern Ocean south of 60S
-              fw(10) = fw(10) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
-              p_e_sic(10) = p_e_sic(10) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff(10) = runoff(10) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_veg(10) = runoff_veg(10) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_ice(10) = runoff_ice(10) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              runoff_lake(10) = runoff_lake(10) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              calving(10) = calving(10) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              bmelt(10) = bmelt(10) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              icemelt(10) = icemelt(10) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              fw_dhdt_ice(10) = fw_dhdt_ice(10) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
-              vsf(10) = vsf(10) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
-              flx(10) = flx(10) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
+              fw_r(10,j) = fw_r(10,j) + ((ocn%p_e_sic(i,j)+ocn%runoff(i,j)+ocn%calving(i,j)+ocn%bmelt(i,j)+ocn%fw_hosing(i,j)+ocn%fw_hosing_comp(i,j)+ocn%fw_flux_adj(i,j))*ocn%grid%ocn_area(i,j))
+              p_e_sic_r(10,j) = p_e_sic_r(10,j) + ocn%p_e_sic(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_r(10,j) = runoff_r(10,j) + ocn%runoff(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_veg_r(10,j) = runoff_veg_r(10,j) + ocn%runoff_veg(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_ice_r(10,j) = runoff_ice_r(10,j) + ocn%runoff_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              runoff_lake_r(10,j) = runoff_lake_r(10,j) + ocn%runoff_lake(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              calving_r(10,j) = calving_r(10,j) + ocn%calving(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              bmelt_r(10,j) = bmelt_r(10,j) + ocn%bmelt(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              icemelt_r(10,j) = icemelt_r(10,j) + ocn%melt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              fw_dhdt_ice_r(10,j) = fw_dhdt_ice_r(10,j) + ocn%fw_dhdt_ice(i,j)*ocn%grid%ocn_area(i,j)  ! kg/m2/s * m2 = kg/s
+              vsf_r(10,j) = vsf_r(10,j) + ocn%flx_sur(i,j,2)*rho_w/ocn%saln0*ocn%grid%ocn_area(i,j)  ! m/s*psu * kg/m3 / psu * m2 = kg/s
+              flx_r(10,j) = flx_r(10,j) + (ocn%flx(i,j)*ocn%grid%ocn_area(i,j))
             endif
           endif
           do k=k1(i,j),maxk
             ocnvol = ocn_vol(i,j,k)
-            ohc(1) = ohc(1) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-            if (zro(k).ge.-700._wp) ohc700(1) = ohc700(1) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-            if (zro(k).ge.-2000._wp) ohc2000(1) = ohc2000(1) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
+            ohc_r(1,j) = ohc_r(1,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+            if (zro(k).ge.-700._wp) ohc700_r(1,j) = ohc700_r(1,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+            if (zro(k).ge.-2000._wp) ohc2000_r(1,j) = ohc2000_r(1,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
             if (bmask.eq.i_atlantic) then
-              ohc(2) = ohc(2) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-700._wp) ohc700(2) = ohc700(2) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-2000._wp) ohc2000(2) = ohc2000(2) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
+              ohc_r(2,j) = ohc_r(2,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-700._wp) ohc700_r(2,j) = ohc700_r(2,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-2000._wp) ohc2000_r(2,j) = ohc2000_r(2,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
               if (lat(j).gt.30._wp) then
-                ohc(6) = ohc(6) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-                if (zro(k).ge.-700._wp) ohc700(6) = ohc700(6) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-                if (zro(k).ge.-2000._wp) ohc2000(6) = ohc2000(6) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
+                ohc_r(6,j) = ohc_r(6,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+                if (zro(k).ge.-700._wp) ohc700_r(6,j) = ohc700_r(6,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+                if (zro(k).ge.-2000._wp) ohc2000_r(6,j) = ohc2000_r(6,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
               endif
             else if (bmask.eq.i_pacific) then
-              ohc(3) = ohc(3) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-700._wp) ohc700(3) = ohc700(3) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-2000._wp) ohc2000(3) = ohc2000(3) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
+              ohc_r(3,j) = ohc_r(3,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-700._wp) ohc700_r(3,j) = ohc700_r(3,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-2000._wp) ohc2000_r(3,j) = ohc2000_r(3,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
             else if (bmask.eq.i_indian) then
-              ohc(4) = ohc(4) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-700._wp) ohc700(4) = ohc700(4) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-2000._wp) ohc2000(4) = ohc2000(4) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
+              ohc_r(4,j) = ohc_r(4,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-700._wp) ohc700_r(4,j) = ohc700_r(4,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-2000._wp) ohc2000_r(4,j) = ohc2000_r(4,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
             else if (bmask.eq.i_southern) then
-              ohc(5) = ohc(5) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-700._wp) ohc700(5) = ohc700(5) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
-              if (zro(k).ge.-2000._wp) ohc2000(5) = ohc2000(5) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
+              ohc_r(5,j) = ohc_r(5,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-700._wp) ohc700_r(5,j) = ohc700_r(5,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0     ! K*m3 * J/kg/K * kg/m3 = J
+              if (zro(k).ge.-2000._wp) ohc2000_r(5,j) = ohc2000_r(5,j) + ocn%ts(i,j,k,1)*ocnvol*cap_w*rho0  ! K*m3 * J/kg/K * kg/m3 = J
             endif
           enddo
           do k=k1(i,j),maxk
             ! deep ocean temperatures
             if (zro(k).le.-1000._wp) then
               ocnvol = ocn_vol(i,j,k)
-              ocnvol_tot = ocnvol_tot + ocnvol
-              tdocn = tdocn + ocn%ts(i,j,k,1)*ocnvol
-              sdocn = sdocn + ocn%ts(i,j,k,2)*ocnvol
+              ocnvol_tot_r(j) = ocnvol_tot_r(j) + ocnvol
+              tdocn_r(j) = tdocn_r(j) + ocn%ts(i,j,k,1)*ocnvol
+              sdocn_r(j) = sdocn_r(j) + ocn%ts(i,j,k,2)*ocnvol
               if (bmask.eq.i_atlantic) then
-                ocnvol_atl = ocnvol_atl + ocnvol
-                tdocn_atl = tdocn_atl + ocn%ts(i,j,k,1)*ocnvol
-                sdocn_atl = sdocn_atl + ocn%ts(i,j,k,2)*ocnvol
+                ocnvol_atl_r(j) = ocnvol_atl_r(j) + ocnvol
+                tdocn_atl_r(j) = tdocn_atl_r(j) + ocn%ts(i,j,k,1)*ocnvol
+                sdocn_atl_r(j) = sdocn_atl_r(j) + ocn%ts(i,j,k,2)*ocnvol
               else if (bmask.eq.i_pacific) then
-                ocnvol_pac = ocnvol_pac + ocnvol
-                tdocn_pac = tdocn_pac + ocn%ts(i,j,k,1)*ocnvol
-                sdocn_pac = sdocn_pac + ocn%ts(i,j,k,2)*ocnvol
+                ocnvol_pac_r(j) = ocnvol_pac_r(j) + ocnvol
+                tdocn_pac_r(j) = tdocn_pac_r(j) + ocn%ts(i,j,k,1)*ocnvol
+                sdocn_pac_r(j) = sdocn_pac_r(j) + ocn%ts(i,j,k,2)*ocnvol
               else if (bmask.eq.i_indian) then
-                ocnvol_ind = ocnvol_ind + ocnvol
-                tdocn_ind = tdocn_ind + ocn%ts(i,j,k,1)*ocnvol
-                sdocn_ind = sdocn_ind + ocn%ts(i,j,k,2)*ocnvol
+                ocnvol_ind_r(j) = ocnvol_ind_r(j) + ocnvol
+                tdocn_ind_r(j) = tdocn_ind_r(j) + ocn%ts(i,j,k,1)*ocnvol
+                sdocn_ind_r(j) = sdocn_ind_r(j) + ocn%ts(i,j,k,2)*ocnvol
               else if (bmask.eq.i_southern) then
-                ocnvol_so = ocnvol_so + ocnvol
-                tdocn_so = tdocn_so + ocn%ts(i,j,k,1)*ocnvol
-                sdocn_so = sdocn_so + ocn%ts(i,j,k,2)*ocnvol
+                ocnvol_so_r(j) = ocnvol_so_r(j) + ocnvol
+                tdocn_so_r(j) = tdocn_so_r(j) + ocn%ts(i,j,k,1)*ocnvol
+                sdocn_so_r(j) = sdocn_so_r(j) + ocn%ts(i,j,k,2)*ocnvol
               endif
             endif
           enddo
@@ -1595,19 +1652,19 @@ contains
             ocnvol = ocn_vol(i,j,k)
             ! temperature and salinity integrals
             do l=1,2
-              sum_3d(l) = sum_3d(l) + ocn%ts(i,j,k,l)*ocnvol
+              sum_3d_r(l,j) = sum_3d_r(l,j) + ocn%ts(i,j,k,l)*ocnvol
             enddo
             ! CFC integrals
             if (l_cfc) then
-              global_cfc11 = global_cfc11 + ocn%ts(i,j,k,i_cfc11) * ocnvol ! mol
-              global_cfc12 = global_cfc12 + ocn%ts(i,j,k,i_cfc12) * ocnvol ! mol
+              global_cfc11_r(j) = global_cfc11_r(j) + ocn%ts(i,j,k,i_cfc11) * ocnvol ! mol
+              global_cfc12_r(j) = global_cfc12_r(j) + ocn%ts(i,j,k,i_cfc12) * ocnvol ! mol
             endif
             ! conservative tracer
-            if (cons_tracer) global_cons = global_cons + ocn%ts(i,j,k,i_cons)*ocnvol
+            if (cons_tracer) global_cons_r(j) = global_cons_r(j) + ocn%ts(i,j,k,i_cons)*ocnvol
             ! age tracer
-            if (age_tracer) global_age = global_age + ocn%ts(i,j,k,i_age)*ocnvol/ocn_vol_tot
+            if (age_tracer) global_age_r(j) = global_age_r(j) + ocn%ts(i,j,k,i_age)*ocnvol/ocn_vol_tot
             ! dye tracer
-            if (dye_tracer) global_dye = global_dye + ocn%ts(i,j,k,i_dye)*ocnvol/ocn_vol_tot
+            if (dye_tracer) global_dye_r(j) = global_dye_r(j) + ocn%ts(i,j,k,i_dye)*ocnvol/ocn_vol_tot
           endif
         enddo
 
@@ -1615,15 +1672,15 @@ contains
           if (ocn_vol0(i,j,k).gt.0._wp) then
             if (ocn_vol(i,j,k).gt.0._wp) then
               ! steric sea level
-              rsl_steric = rsl_steric + ocn_vol0(i,j,k)*rho0/ocn%rho(i,j,k) / ocn_area_tot0     ! m
+              rsl_steric_r(j) = rsl_steric_r(j) + ocn_vol0(i,j,k)*rho0/ocn%rho(i,j,k) / ocn_area_tot0     ! m
             else
               ! steric sea level
-              rsl_steric = rsl_steric + ocn_vol0(i,j,k)*rho0/rho_0(i,j,k) / ocn_area_tot0     ! m
+              rsl_steric_r(j) = rsl_steric_r(j) + ocn_vol0(i,j,k)*rho0/rho_0(i,j,k) / ocn_area_tot0     ! m
             endif
           endif
           if (ocn_vol(i,j,k).gt.0._wp) then
             ! sea level from mass changes
-            rsl_mass = rsl_mass + ocn_vol(i,j,k) / ocn_area_tot0     ! m
+            rsl_mass_r(j) = rsl_mass_r(j) + ocn_vol(i,j,k) / ocn_area_tot0     ! m
           endif
         enddo
 
@@ -1633,22 +1690,22 @@ contains
         if (bmask.eq.i_atlantic .and. k_drho.ge.k1(i,j)) then
           area_ij = ocn%grid%ocn_area(i,j)  ! ocn_area already includes f_ocn
           if (j.ge.js_drho2 .and. j.le.jn2_drho2) then
-            area_b = area_b + area_ij
-            rho_b2 = rho_b2 + ocn%rho(i,j,k_drho)*area_ij
-            rhoT_b2 = rhoT_b2 - (519._wp+122._wp*5._wp)*1.e-4_wp*ocn%ts(i,j,k_drho,1)*area_ij
-            rhoS_b2 = rhoS_b2 + 0.8_wp*ocn%ts(i,j,k_drho,2)*area_ij
+            area_b_r(j) = area_b_r(j) + area_ij
+            rho_b2_r(j) = rho_b2_r(j) + ocn%rho(i,j,k_drho)*area_ij
+            rhoT_b2_r(j) = rhoT_b2_r(j) - (519._wp+122._wp*5._wp)*1.e-4_wp*ocn%ts(i,j,k_drho,1)*area_ij
+            rhoS_b2_r(j) = rhoS_b2_r(j) + 0.8_wp*ocn%ts(i,j,k_drho,2)*area_ij
           endif
           if (j.ge.jn1_drho2 .and. j.le.jn2_drho2) then
-            area_n = area_n + area_ij
-            rho_n2 = rho_n2 + ocn%rho(i,j,k_drho)*area_ij
-            rhoT_n2 = rhoT_n2 - (519._wp+122._wp*5._wp)*1.e-4_wp*ocn%ts(i,j,k_drho,1)*area_ij
-            rhoS_n2 = rhoS_n2 + 0.8_wp*ocn%ts(i,j,k_drho,2)*area_ij
+            area_n_r(j) = area_n_r(j) + area_ij
+            rho_n2_r(j) = rho_n2_r(j) + ocn%rho(i,j,k_drho)*area_ij
+            rhoT_n2_r(j) = rhoT_n2_r(j) - (519._wp+122._wp*5._wp)*1.e-4_wp*ocn%ts(i,j,k_drho,1)*area_ij
+            rhoS_n2_r(j) = rhoS_n2_r(j) + 0.8_wp*ocn%ts(i,j,k_drho,2)*area_ij
           endif
           if (j.ge.(jn1_drho2+2) .and. j.le.(jn2_drho2+2)) then
-            area_n3 = area_n3 + area_ij
-            rho_n3 = rho_n3 + ocn%rho(i,j,k_drho)*area_ij
-            rhoT_n3 = rhoT_n3 - (519._wp+122._wp*5._wp)*1.e-4_wp*ocn%ts(i,j,k_drho,1)*area_ij
-            rhoS_n3 = rhoS_n3 + 0.8_wp*ocn%ts(i,j,k_drho,2)*area_ij
+            area_n3_r(j) = area_n3_r(j) + area_ij
+            rho_n3_r(j) = rho_n3_r(j) + ocn%rho(i,j,k_drho)*area_ij
+            rhoT_n3_r(j) = rhoT_n3_r(j) - (519._wp+122._wp*5._wp)*1.e-4_wp*ocn%ts(i,j,k_drho,1)*area_ij
+            rhoS_n3_r(j) = rhoS_n3_r(j) + 0.8_wp*ocn%ts(i,j,k_drho,2)*area_ij
           endif
         endif
 
@@ -1656,7 +1713,70 @@ contains
     enddo
     !$omp end parallel do
 
-    ! finalize global buoyancy flux (reductions complete)
+    ! add the rows
+    sum_2d = sum(sum_2d_r, dim=2)
+    sum_3d = sum(sum_3d_r, dim=2)
+    ohc = sum(ohc_r, dim=2)
+    ohc700 = sum(ohc700_r, dim=2)
+    ohc2000 = sum(ohc2000_r, dim=2)
+    tdocn = sum(tdocn_r)
+    tdocn_atl = sum(tdocn_atl_r)
+    tdocn_pac = sum(tdocn_pac_r)
+    tdocn_ind = sum(tdocn_ind_r)
+    tdocn_so = sum(tdocn_so_r)
+    sdocn = sum(sdocn_r)
+    sdocn_atl = sum(sdocn_atl_r)
+    sdocn_pac = sum(sdocn_pac_r)
+    sdocn_ind = sum(sdocn_ind_r)
+    sdocn_so = sum(sdocn_so_r)
+    ocnvol_tot = sum(ocnvol_tot_r)
+    ocnvol_atl = sum(ocnvol_atl_r)
+    ocnvol_pac = sum(ocnvol_pac_r)
+    ocnvol_ind = sum(ocnvol_ind_r)
+    ocnvol_so = sum(ocnvol_so_r)
+    global_cons = sum(global_cons_r)
+    global_age = sum(global_age_r)
+    global_dye = sum(global_dye_r)
+    global_cfc11 = sum(global_cfc11_r)
+    global_cfc12 = sum(global_cfc12_r)
+    rsl_steric = sum(rsl_steric_r)
+    rsl_mass = sum(rsl_mass_r)
+    fw = sum(fw_r, dim=2)
+    fw_corr = sum(fw_corr_r, dim=2)
+    fw_noise = sum(fw_noise_r)
+    p_e_sic = sum(p_e_sic_r, dim=2)
+    runoff = sum(runoff_r, dim=2)
+    runoff_veg = sum(runoff_veg_r, dim=2)
+    runoff_ice = sum(runoff_ice_r, dim=2)
+    runoff_lake = sum(runoff_lake_r, dim=2)
+    icemelt = sum(icemelt_r, dim=2)
+    calving = sum(calving_r, dim=2)
+    bmelt = sum(bmelt_r, dim=2)
+    fw_dhdt_ice = sum(fw_dhdt_ice_r, dim=2)
+    vsf = sum(vsf_r, dim=2)
+    flx = sum(flx_r, dim=2)
+    buoyT = sum(buoyT_r)
+    buoyS = sum(buoyS_r)
+    buoyT_N = sum(buoyT_N_r)
+    buoyS_N = sum(buoyS_N_r)
+    buoyT_tr = sum(buoyT_tr_r)
+    buoyS_tr = sum(buoyS_tr_r)
+    buoyT_S = sum(buoyT_S_r)
+    buoyS_S = sum(buoyS_S_r)
+    area_b = sum(area_b_r)
+    area_n = sum(area_n_r)
+    area_n3 = sum(area_n3_r)
+    rho_b2 = sum(rho_b2_r)
+    rho_n2 = sum(rho_n2_r)
+    rho_n3 = sum(rho_n3_r)
+    rhoT_b2 = sum(rhoT_b2_r)
+    rhoT_n2 = sum(rhoT_n2_r)
+    rhoT_n3 = sum(rhoT_n3_r)
+    rhoS_b2 = sum(rhoS_b2_r)
+    rhoS_n2 = sum(rhoS_n2_r)
+    rhoS_n3 = sum(rhoS_n3_r)
+
+    ! finalize global buoyancy flux
     buoy = buoyT + buoyS
     buoy_N = buoyT_N + buoyS_N
     buoy_tr = buoyT_tr + buoyS_tr
