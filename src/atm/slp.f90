@@ -32,7 +32,7 @@ module slp_mod
   use atm_params, only : c_slp_clim_f, c_slp_clim_tau, n_slp_clim_harm
   use atm_params, only : l_aslp_temp_adv, c_aslp_temp_tau
   use atm_params, only : c_aslp_sw_tau, c_aslp_sw_umin, c_aslp_sw_lateq, n_aslp_sw
-  use atm_params, only : l_aslp_sw_topo, c_aslp_sw_amp_topo, c_aslp_sw_h, c_aslp_sw_fr, c_aslp_sw_nbv
+  use atm_params, only : l_aslp_sw_topo, c_aslp_sw_amp_topo, c_aslp_sw_h
   use atm_params, only : l_aslp_sw_eddy, c_aslp_sw_amp_eddy, c_aslp_sw_eddy
   use timer, only : nday_year
   use atm_params, only : cp
@@ -40,7 +40,7 @@ module slp_mod
   use atm_params, only : i_mmc_itcz, c_mmc_efe
   use atm_params, only : i_mmc_fer, i_mmc_fer_shape, c_mmc_fer_q
   use atm_params, only : i_mmc_had, c_mmc_q, q_mmc_ref
-  use atm_params, only : c_mmc_dt0, c_mmc_dt1, hdv_mmc_ref, c_mmc_mt, nsmooth_mtz, amas
+  use atm_params, only : c_mmc_dt0, c_mmc_dt1, hdv_mmc_ref, c_mmc_mt, nsmooth_mtz, amas, c_mmc_mt_max
   use atm_params, only : aslp_polar_lat, n_aslp_shapiro
   use atm_grid, only : im, jm, jmc, aim, jeq, jts, jtn, jps, jpn, dy, pl, k500, k850, k300, i_ice
   use atm_grid, only : fcorua, sint, cost, fiu, fit, dxt
@@ -585,8 +585,6 @@ contains
     real(dp), dimension(im) :: rowr
     complex(dp), dimension(im/2+1) :: rowc
     complex(dp) :: frc_hat(im/2+1,jm,nf), psi_hat(im/2+1,jm,nf)
-    real(wp) :: hfr
-    real(wp) :: zeff(im,jm)
     real(wp) :: ekez, flx_e(im,jm)
     complex(dp) :: al(jm), ad(jm), au(jm), rhs(jm), x(jm)
     type(C_PTR) :: plan_r2c, plan_c2r
@@ -624,31 +622,14 @@ contains
       qy(j) = qy(j) + (zbar(j+1)-zbar(j-1))/(phi(j+1)-phi(j-1)) / r_earth
     enddo
 
-    ! effective height of the topography seen by the forcing flow (c_aslp_sw_fr>0, Froude blocking).
-    ! Where N h/U >> 1 the low-level flow is blocked and goes around the obstacle instead of over it, so the
-    ! vortex stretching saturates at a height of order U/N (e.g. Valdes & Hoskins 1991):
-    !   h_eff = h0 tanh(h/h0) ,  h0 = c_aslp_sw_fr * max(|U_850|, c_aslp_sw_umin) / N .
-    ! Offline (analysis/aslp_topo/froude.jl, c = 2, tau = 4 d) this raises the PI correlation with the ERA dynamic SLP
-    ! part (DJF/MAM/SON 0.52/0.26/0.31 -> 0.70/0.54/0.59) and brings the ratio of the PI to the LGM-PI (CMIP5) amplitude
-    ! deficit from 3.9/1.4/1.2 to 1.9/1.4/0.9: the linear forcing over the 3 km ice sheets is otherwise far too strong.
-    do j=1,jm
-      if (c_aslp_sw_fr.gt.0._wp) then
-        hfr = c_aslp_sw_fr*max(abs(ulo(j)),c_aslp_sw_umin)/c_aslp_sw_nbv
-        do i=1,im
-          zeff(i,j) = hfr*tanh(max(zsa(i,j),0._wp)/hfr)
-        enddo
-      else
-        zeff(:,j) = zsa(:,j)
-      endif
-    enddo
-
-    ! topographic forcing
+    ! topographic forcing, linear in the full height zsa (no Froude blocking: against the PMIP3 LGM/PI
+    ! hypsometric split the topographic response is too weak rather than too strong, and blocking weakened it further)
     frc(:,:,:) = 0._dp
     if (l_aslp_sw_topo) then
       do j=2,jm-1
         do i=1,im
           frc(i,j,1) = -ulo(j)*2._wp*omega*sint(j)/c_aslp_sw_h &
-            * (zeff(modulo(i,im)+1,j)-zeff(modulo(i-2,im)+1,j))/(2._wp*dxt(j))
+            * (zsa(modulo(i,im)+1,j)-zsa(modulo(i-2,im)+1,j))/(2._wp*dxt(j))
         enddo
       enddo
     endif
@@ -811,7 +792,7 @@ contains
 
     real(wp) :: fisu(jmc), fist(jm), vsz(jmc), tslz(jm), psz(jmc), acbarz(jm)
     real(wp) :: dsez(jm), fedz(jmc), aferz(jm)
-    real(wp) :: mtu, sgnf
+    real(wp) :: mtu, sgnf, brz, mtb, slpzj, szz, szr, rtj
     real(wp) :: mtz0(jm), psm(im), zsm(im)
     integer :: ks
 
@@ -1154,12 +1135,29 @@ contains
     ! The friction (Ekman) part of the branch is vsz - MT/(f*M_pbl), with M_pbl = (1-pbl)*amas the mass of
     ! the PBL that carries the zonal mean ageostrophic flux in u3d.  In the SLP increment below f cancels,
     ! so the torque term needs no regularisation at the equator.
+    ! Dynamic surface pressure: a pressure that is a function of zs alone exerts no torque around a latitude
+    ! circle, oint F(zs) dzs = 0, but the centred difference of the strongly curved exp(-zs/H) leaves a residual
+    ! on the grid. It reaches 25-75% of the lower-branch torque at the Greenland and Antarctic rows
+    ! (analysis/mtz_polar.jl). The row-uniform hydrostatic reference [slp]*exp(-g/Rd*zs/T_j) is therefore
+    ! subtracted from p_s, which removes that residual and changes nothing in the continuum. T_j is the
+    ! least-squares fit of rzs = zs/T_j on the row.
     do j=1,jm
       mtz(j) = 0._wp
       if (j.gt.1 .and. j.lt.jm) then
         do i=1,im
           psm(i) = slp(i,j)*exp(-g/Rd*rzs(i,j))
           zsm(i) = -hatm*log(pzsa(i,j))
+        enddo
+        slpzj = sum(slp(:,j))*aim
+        szz = sum(zsm(:)*zsm(:))
+        szr = sum(zsm(:)*rzs(:,j))
+        if (szz.gt.0._wp .and. szr.gt.0._wp) then
+          rtj = szr/szz     ! 1/T_j
+        else
+          rtj = 1._wp/T0
+        endif
+        do i=1,im
+          psm(i) = psm(i) - slpzj*exp(-g/Rd*zsm(i)*rtj)
         enddo
         do i=1,im
           mtz(j) = mtz(j) + psm(i)*(zsm(modulo(i,im)+1)-zsm(modulo(i-2,im)+1))/(2._wp*dxt(j))
@@ -1192,7 +1190,18 @@ contains
       else
         sgnf = 0._wp
       endif
-      psz(j) = psz(j-1) + (vsz(j)*fcorua(j) - c_mmc_mt*sgnf*mtu/((1._wp-pbl)*amas))*ra/acbarz(j) * dy
+      ! lower-branch Coriolis term and torque term, both as SLP increments per unit ra*dy/acbar
+      brz = vsz(j)*fcorua(j)
+      mtb = c_mmc_mt*sgnf*mtu/((1._wp-pbl)*amas)
+      ! c_mmc_mt_max >= 0: bounded torque. Form drag can take over at most the fraction c_mmc_mt_max of the
+      ! branch and never oppose it, 0 <= MT/(f M) <= c_mmc_mt_max, so it can neither amplify the friction part
+      ! nor reverse the zonal mean surface wind. Near the poles 1 hPa of wave-1 aslp (or 1 K of E-W asymmetry
+      ! of the below-ground column temperature) is worth 0.5-4x the CX branch, and the unbounded torque
+      ! has the wrong sign at the Greenland and Antarctic rows (analysis/mtz_polar.jl, mt_bound_offline.jl).
+      if (c_mmc_mt_max.ge.0._wp) then
+        mtb = sign(1._wp,brz)*min(max(sign(1._wp,brz)*mtb,0._wp),c_mmc_mt_max*abs(brz))
+      endif
+      psz(j) = psz(j-1) + (brz - mtb)*ra/acbarz(j) * dy
     enddo
 
     ! SLP = zonal+azonal

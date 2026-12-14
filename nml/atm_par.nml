@@ -77,6 +77,7 @@
   c_mmc_mt = 1.0                ! weight of the mountain torque [p_s dz_s/dx] in the lower-branch momentum budget: only f*M - MT is
                                 ! balanced by friction and builds the zonal mean SLP; 0 = all of f*M by friction
   nsmooth_mtz = 1               ! passes of the meridional 1-2-1 smoothing of the zonal mean mountain torque before it enters the zonal SLP (0 = off)
+  c_mmc_mt_max = 1.             ! bound of the mountain torque in zslp, 0 <= MT/(f*M) <= c_mmc_mt_max: never opposes the lower branch, carries at most this fraction of it (<0 = unbounded)
   pbl = 0.85                    ! relative pressure (p/ps) of the PBL top, uniform in latitude
   i_dpc = 1                     ! layer below the tropopause in which the PBL ageostrophic wind is compensated:
                                 ! 0 = slab of relative pressure depth dpc
@@ -103,15 +104,13 @@
   ! solve per zonal wavenumber). Two forcings, each solved separately with the same operator: the topography (aslp_sw_topo) and the
   ! transient-eddy vorticity flux (aslp_sw_eddy). Solver parameters, shared by both forcings:
   c_aslp_sw_tau = 4.            ! days, Rayleigh damping time scale of the stationary waves
-  c_aslp_sw_umin = 2.           ! m/s, minimum zonal mean wind for the wave propagation (critical lines), also the floor of |U_850| in the Froude blocking
+  c_aslp_sw_umin = 2.           ! m/s, minimum zonal mean wind for the wave propagation (critical lines)
   c_aslp_sw_lateq = 20.         ! deg, no stationary wave sea level pressure equatorward of this latitude
   n_aslp_sw = 12                ! maximum zonal wavenumber of the stationary waves
-  ! topographic forcing, F = -(U_850 f/H) (1/(a cos)) d(h_eff)/dlambda, by the ~850 hPa zonal mean flow over zsa
+  ! topographic forcing, F = -(U_850 f/H) (1/(a cos)) d(zsa)/dlambda, by the ~850 hPa zonal mean flow over zsa
   l_aslp_sw_topo = T            ! include the topographically forced stationary waves in the azonal sea level pressure?
   c_aslp_sw_amp_topo = 1.0      ! scaling of the sea level pressure response to the topographic ~300 hPa height anomaly (x ra*g)
   c_aslp_sw_h = 8000.           ! m, scale height of the topographic vortex stretching
-  c_aslp_sw_fr = 2.             ! Froude blocking of the topographic forcing, h_eff = h0 tanh(h/h0), h0 = c_aslp_sw_fr*max(|U_850|,c_aslp_sw_umin)/c_aslp_sw_nbv (0 = off, linear in h)
-  c_aslp_sw_nbv = 0.01          ! 1/s, Brunt-Vaisala frequency of the low-level flow for the Froude blocking, used only if c_aslp_sw_fr>0
   ! transient-eddy forcing, F = (1/(a cos)) d/dphi [cos * c_aslp_sw_eddy*EKE' * q_y], EKE' = azonal EKE, q_y = zonal mean absolute vorticity gradient
   l_aslp_sw_eddy = T            ! include the stationary waves forced by the transient-eddy vorticity flux in the azonal sea level pressure?
   c_aslp_sw_amp_eddy = 1.0      ! scaling of the sea level pressure response to the transient-eddy ~300 hPa height anomaly (x ra*g)
