@@ -422,13 +422,12 @@ contains
 
     real(wp) :: z_pbl
 
-    z_pbl = max(zs+500._wp, c_hrs_5)
+    z_pbl = max(zs, c_hrs_5)
+    ! up to the tropopause
     if (z.le.z_pbl) then
       rh_prof = ram
-    else if (z.gt.z_pbl.and.z.le.(zs+c_hrs_4)) then
-      rh_prof = ram*exp(-(z-z_pbl)/h_rh)
-    else if (z.gt.(zs+c_hrs_4).and.z.le.(htrop+1.)) then
-      rh_prof = ram*exp(-(zs+c_hrs_4-z_pbl)/h_rh)
+    else if (z.le.(htrop+1.)) then
+      rh_prof = ram*exp(-max(0._wp,min(z,c_hrs_4)-z_pbl)/h_rh)
     else
       rh_prof = rh_strat
     endif

@@ -194,7 +194,6 @@ module atm_def
       real(wp), allocatable, dimension(:,:,:) :: aslp_temp_hacc   !! Pa, running projection of the current year's aslp_temp on the harmonics
       real(wp) :: aslp_temp_hnday  !! days accumulated in aslp_temp_hacc this year
       real(wp) :: aslp_temp_hnyr   !! complete years entered into aslp_temp_hcoef
-      real(wp), allocatable, dimension(:) :: aslp_temp_lc  !! K, time-relaxed land-mean azonal sea level temperature per row (weight of the upstream shift, c_aslp_temp_dT>0)
       real(wp), allocatable, dimension(:,:) :: slp
       real(wp), allocatable, dimension(:,:) :: slp_dat
       real(wp), allocatable, dimension(:,:) :: tsl_dat

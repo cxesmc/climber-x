@@ -274,10 +274,10 @@ contains
     else
       eke_sw = atm%eke
     endif
-    call azslp(doy, atm%tlay, atm%htrop, atm%zsa, atm%uz500, atm%u3, atm%frlnd, atm%tsl, eke_sw, &  ! in
+    call azslp(doy, atm%tlay, atm%htrop, atm%zsa, atm%uz500, atm%u3, eke_sw, &  ! in
       atm%aslp, &   ! inout
       atm%aslp_temp, atm%aslp_sw_topo, atm%aslp_sw_eddy, &
-      atm%aslp_temp_hcoef, atm%aslp_temp_hacc, atm%aslp_temp_hnday, atm%aslp_temp_hnyr, atm%aslp_temp_lc) ! out
+      atm%aslp_temp_hcoef, atm%aslp_temp_hacc, atm%aslp_temp_hnday, atm%aslp_temp_hnyr) ! out
     !$ time2 = omp_get_wtime()
     !$ if(l_write_timer) print *,'azslp',(time2-time1)
 
@@ -721,7 +721,6 @@ contains
       atm%had_width = pi/3._wp
       atm%aslp_temp_hnday = 0._wp
       atm%aslp_temp_hnyr = 0._wp
-      atm%aslp_temp_lc = 9999._wp   ! not yet initialised: set from the first call's contrast
 
        do i=1,im
         do j=1,jm
@@ -1029,7 +1028,6 @@ contains
      allocate(atm%aslp_sw_eddy(im,jm))
      allocate(atm%aslp_temp_hcoef(im,jm,2*n_slp_clim_harm+1))
      allocate(atm%aslp_temp_hacc(im,jm,2*n_slp_clim_harm+1))
-     allocate(atm%aslp_temp_lc(jm))
      allocate(atm%us(im,jm,nm))
      allocate(atm%vs(im,jm,nm))
      allocate(atm%usk(im,jm))
@@ -1309,7 +1307,6 @@ contains
      deallocate(atm%aslp_sw_eddy)
      deallocate(atm%aslp_temp_hcoef)
      deallocate(atm%aslp_temp_hacc)
-     deallocate(atm%aslp_temp_lc)
      deallocate(atm%us)
      deallocate(atm%vs)
      deallocate(atm%usk)
@@ -1496,7 +1493,6 @@ contains
     call nc_write(fnm,"aslp_temp_hacc",atm%aslp_temp_hacc,dims=["lon  ","lat  ","nharm"],long_name="",units="")
     call nc_write(fnm,"aslp_temp_hnday",atm%aslp_temp_hnday,dim1="x",long_name="",units="")
     call nc_write(fnm,"aslp_temp_hnyr",atm%aslp_temp_hnyr,dim1="x",long_name="",units="")
-    call nc_write(fnm,"aslp_temp_lc",atm%aslp_temp_lc,dims=["lat"],long_name="",units="K")
     call nc_write(fnm,"winda    ",     atm%winda    ,     dims=["lon","lat"],long_name="",units="")
     call nc_write(fnm,"wind     ",     atm%wind     ,     dims=["lon","lat","nm "],long_name="",units="")
     call nc_write(fnm,"us       ",     atm%us       ,     dims=["lon","lat","nm "],long_name="",units="")
@@ -1623,9 +1619,6 @@ contains
         call nc_read(fnm,"aslp_temp_hnyr",atm%aslp_temp_hnyr)
       endif
     endif
-    ! land contrast weighting the upstream shift of aslp_temp; re-initialised from the first call if absent
-    atm%aslp_temp_lc = 9999._wp
-    if (nc_exists_var(fnm,"aslp_temp_lc")) call nc_read(fnm,"aslp_temp_lc",atm%aslp_temp_lc)
     call nc_read(fnm,"winda    ",     atm%winda   ) 
     call nc_read(fnm,"wind     ",     atm%wind    ) 
     call nc_read(fnm,"us       ",     atm%us      ) 

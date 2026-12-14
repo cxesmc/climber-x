@@ -101,8 +101,6 @@ module atm_params
   integer  :: n_slp_clim_harm
   logical :: l_aslp_temp_adv
   real(wp) :: c_aslp_temp_tau
-  real(wp) :: c_aslp_temp_dT
-  real(wp) :: c_aslp_temp_wtau
   ! stationary waves: solver, shared by both forcings
   real(wp) :: c_aslp_sw_tau      !! s, Rayleigh damping time scale
   real(wp) :: c_aslp_sw_umin     !! m/s, minimum zonal mean wind for the wave propagation (also the floor of U_850 in the Froude blocking)
@@ -417,10 +415,6 @@ contains
     call nml_read(filename,"atm_par","l_aslp_temp_adv",l_aslp_temp_adv)
     call nml_read(filename,"atm_par","c_aslp_temp_tau",c_aslp_temp_tau)
     c_aslp_temp_tau = c_aslp_temp_tau * sec_day
-    c_aslp_temp_dT = 0._wp
-    call nml_read(filename,"atm_par","c_aslp_temp_dT",c_aslp_temp_dT)
-    c_aslp_temp_wtau = 20._wp
-    call nml_read(filename,"atm_par","c_aslp_temp_wtau",c_aslp_temp_wtau)
     call nml_read(filename,"atm_par","c_aslp_sw_tau",c_aslp_sw_tau)
     c_aslp_sw_tau = c_aslp_sw_tau * sec_day
     call nml_read(filename,"atm_par","c_aslp_sw_umin",c_aslp_sw_umin)
