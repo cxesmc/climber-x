@@ -42,6 +42,7 @@ module calc_vxy_m
   use sico_timer
   use sico_params, only : sico_par_class, RHO_SW, eps_wp
   use ice_material_properties_m, only : ratefac_c, ratefac_t, ratefac_c_t, creep, viscosity
+  use fesm_linsolve, only : linsolve_opts, linsolve_info, linsolve_opts_parse, linsolve_csr
 
   !$  use omp_lib
 
@@ -1572,25 +1573,18 @@ real(wp) :: factor_rhs_1, factor_rhs_2, factor_rhs_3a, factor_rhs_3b, rhosw_rho_
 real(wp) :: H_mid, zl_mid
 real(wp) :: temp_diff, vb
 real(wp), parameter :: vb_min = 1.e-3/sec_year  ! m/s
-character(len=256) :: ch_solver_set_option
 
     !$ real(wp) :: time1,time2
 
-! Include header for lis solver fortran interface
-#include "lisf.h"
+integer :: nc, nr
+integer :: nmax
+integer :: n_sprs
 
-LIS_INTEGER :: ierr
-LIS_INTEGER :: nc, nr
-LIS_INTEGER :: lin_iter
-LIS_MATRIX  :: lgs_a
-LIS_VECTOR  :: lgs_b, lgs_x
-LIS_SOLVER  :: solver
+integer,  allocatable, dimension(:) :: lgs_a_ptr, lgs_a_index
+real(dp), allocatable, dimension(:) :: lgs_a_value, lgs_b_value, lgs_x_value
 
-LIS_INTEGER :: nmax 
-LIS_INTEGER :: n_sprs
-
-LIS_INTEGER, allocatable, dimension(:) :: lgs_a_ptr, lgs_a_index
-LIS_SCALAR,  allocatable, dimension(:) :: lgs_a_value, lgs_b_value, lgs_x_value
+type(linsolve_opts) :: opts
+type(linsolve_info) :: info
 
 nmax = 2*(grd%IMAX+1)*(grd%JMAX+1)
 n_sprs = 20*(grd%IMAX+1)*(grd%JMAX+1)
@@ -2737,105 +2731,18 @@ end do
     !$ time2 = omp_get_wtime()
     !$ if(par%l_write_timer) print *,'fill_vectors',time2-time1
 
-!-------- Settings for Lis --------
+!-------- Solution of the system of linear equations (fesm-utils
+!         fesm_linsolve: results independent of the OpenMP thread count) --------
 
-call lis_initialize(ierr)
-call CHKERR(ierr)
-
-call lis_matrix_create(LIS_COMM_WORLD, lgs_a, ierr)
-call lis_vector_create(LIS_COMM_WORLD, lgs_b, ierr)
-call lis_vector_create(LIS_COMM_WORLD, lgs_x, ierr)
-
-call lis_matrix_set_size(lgs_a, 0, nmax, ierr)
-call lis_vector_set_size(lgs_b, 0, nmax, ierr)
-call lis_vector_set_size(lgs_x, 0, nmax, ierr)
-
-!$ time1 = omp_get_wtime()
-do nr=1, nmax
-
-   do nc=lgs_a_ptr(nr), lgs_a_ptr(nr+1)-1
-      call lis_matrix_set_value(LIS_INS_VALUE, nr, lgs_a_index(nc), &
-                                               lgs_a_value(nc), lgs_a, ierr)
-   end do
-
-   call lis_vector_set_value(LIS_INS_VALUE, nr, lgs_b_value(nr), lgs_b, ierr)
-   call lis_vector_set_value(LIS_INS_VALUE, nr, lgs_x_value(nr), lgs_x, ierr)
-
-end do
-
-call lis_matrix_set_type(lgs_a, LIS_MATRIX_CSR, ierr)
-
-!1: LIS_INT i,k,n,nnz;
-!2: LIS_INT *ptr,*index;
-!3: LIS_SCALAR *value;
-!4: LIS_MATRIX A;
-!5: n = 4; nnz = 10; k = 0;
-!6: lis_matrix_malloc_csr(n,nnz,&ptr,&index,&value);
-!7: lis_matrix_create(0,&A);
-!8: lis_matrix_set_size(A,0,n); /* or lis_matrix_set_size(A,n,0); */
-!9:
-!10: for(i=0;i<n;i++)
-!11: {
-!12: if( i>0 ) {index[k] = i-1; value[k] = 1; k++;}
-!13: index[k] = i; value[k] = 2; k++;
-!14: if( i<n-1 ) {index[k] = i+1; value[k] = 1; k++;}
-!15: ptr[i+1] = k;
-!16: }
-!17: ptr[0] = 0;
-!18: lis_matrix_set_csr(nnz,ptr,index,value,A);
-!19: lis_matrix_assemble(A);
-!lis_matrix_set_csr(LIS_INTEGER nnz, LIS_INTEGER ptr(), LIS_INTEGER index(), LIS_SCALAR value(), LIS_MATRIX A, LIS_INTEGER ierr)
-
-! todo, could this be faster? not working yet
-!call lis_matrix_malloc_csr(lgs_a, nmax, k, ierr)
-!print *,ierr
-!!!call lis_matrix_set_csr(k, lgs_a_ptr-1, lgs_a_index-1, lgs_a_value, lgs_a, ierr)
-!call lis_matrix_set_csr(k, lgs_a_ptr, lgs_a_index, lgs_a_value, lgs_a, ierr)
-!print *,ierr
-!call lis_matrix_assemble(lgs_a, ierr)
-!call lis_vector_set_values(LIS_INS_VALUE, nmax, [1:nmax], lgs_b_value(:), lgs_b, ierr)
-!call lis_vector_set_values(LIS_INS_VALUE, nmax, [1:nmax], lgs_x_value(:), lgs_x, ierr)
-    !$ time2 = omp_get_wtime()
-    !$ if(par%l_write_timer) print *,'lis_solver_Setup',time2-time1
-
-!$ time1 = omp_get_wtime()
-call lis_matrix_assemble(lgs_a, ierr)
-!print *,ierr
-    !$ time2 = omp_get_wtime()
-    !$ if(par%l_write_timer) print *,'lis_matrix_assemble',time2-time1
-
-
-!-------- Solution of the system of linear equations with Lis --------
-
-call lis_solver_create(solver, ierr)
-
-    ch_solver_set_option = trim(par%lis_opts)
-
-call lis_solver_set_option(trim(ch_solver_set_option), solver, ierr)
-call CHKERR(ierr)
+call linsolve_opts_parse(opts, trim(par%lis_opts))
 
     !$ time1 = omp_get_wtime()
-call lis_solve(lgs_a, lgs_b, lgs_x, solver, ierr)
-call CHKERR(ierr)
+call linsolve_csr(info, lgs_x_value, lgs_a_ptr, lgs_a_index(1:k), &
+                  lgs_a_value(1:k), lgs_b_value, opts)
     !$ time2 = omp_get_wtime()
-    !$ if(par%l_write_timer) print *,'lis_solver',time2-time1
+    !$ if(par%l_write_timer) print *,'linsolve',time2-time1
 
-call lis_solver_get_iter(solver, lin_iter, ierr)
-
-!write(6,'(a,i0,a)', advance='no') 'lin_iter = ', lin_iter, ', '
-
-!call lis_solver_get_time(solver,solver_time,ierr)
-!print *, 'calc_vxy_ssa_matrix: time (s) = ', solver_time
-
-lgs_x_value = 0.0_wp
-call lis_vector_gather(lgs_x, lgs_x_value, ierr)
-call lis_matrix_destroy(lgs_a, ierr)
-call lis_vector_destroy(lgs_b, ierr)
-call lis_vector_destroy(lgs_x, ierr)
-call lis_solver_destroy(solver, ierr)
-
-call lis_finalize(ierr)      
-call CHKERR(ierr)
+!write(6,'(a,i0,a)', advance='no') 'lin_iter = ', info%iter, ', '
 
 do n=1, nmax-1, 2
 

@@ -1241,14 +1241,7 @@ contains
     lsqr = sum(sqr(:,:)*atm%frlnd(:,:))
     esqr6090 = sum(sqr(1,:),mask=-lat.ge.60._wp)*im
 
-    !$omp parallel do private(i,j,ind,favg,favgl,fcum) reduction(+:ann_co2d_avg, ann_co2flx, ann_co2d_wais, ann_t2m ,ann_t2mnh) &
-    !$omp reduction(+:ann_t2msh ,ann_t2mn6090 ,ann_t2ms6090 ,ann_q2m ,ann_r2m ,ann_tam ,ann_tskin ,ann_prc ,ann_evp ,ann_wcon ,ann_cld ,ann_sha) &
-    !$omp reduction(+:ann_lha ,ann_rbtop ,ann_rbatm ,ann_rbsur ,ann_snettop ,ann_snetsur ,ann_lnettop ,ann_lnetsur ,ann_ldwnsur, ann_rbtopcs) &
-    !$omp reduction(+:ann_rbsurcs ,ann_snettopcs ,ann_snetsurcs ,ann_lnettopcs ,ann_lnetsurcs ,ann_ldwnsurcs ,ann_lupsur ,ann_slp ,ann_htrop) &
-    !$omp reduction(+:ann_ttrop, ann_hcld ,ann_plan ,ann_sol ,ann_sreftop ,ann_swrcrf ,ann_lwrcrf ,ann_dustload ,ann_dustdep ,ann_dustdrydep) &
-    !$omp reduction(+:ann_dustwetdep ,ann_fw_pac_atl ,ann_fw_atl_indpac ,ann_t2m_l ,ann_q2m_l ,ann_r2m_l ,ann_tam_l ,ann_tskin_l ,ann_prc_l) &
-    !$omp reduction(+:ann_evp_l ,ann_wcon_l ,ann_cld_l ,ann_sha_l ,ann_lha_l ,ann_rbtop_l ,ann_rbatm_l ,ann_rbsur_l ,ann_snettop_l ,ann_snetsur_l) &
-    !$omp reduction(+:ann_lnettop_l ,ann_lnetsur_l)
+    ! serial: the sums of these global means then do not depend on the number of OpenMP threads
     do j=1,jm
       do i=1,im
 
@@ -1345,7 +1338,6 @@ contains
         ann_fw_atl_indpac = ann_fw_atl_indpac + (atm%faxwtr(ind,j)+atm%fdxwtr(ind,j))*ann_avg   ! kg/s
       endif
     enddo
-    !$omp end parallel do
         
     ann_ts(y)%co2d_avg      = ann_ts(y)%co2d_avg      + ann_co2d_avg        
     ann_ts(y)%co2flx        = ann_ts(y)%co2flx        + ann_co2flx*1e-12    ! kgC -> PgC

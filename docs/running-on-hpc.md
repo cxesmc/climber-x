@@ -47,6 +47,18 @@ When installing `fesm-utils` (see [Dependencies](dependencies.md)) use the `awi`
 ./install_awi.sh ifx
 ```
 
+Memory: without `-m`, `runme` writes no `#SBATCH --mem` line (`mem = -1` in
+`.runme/config.toml`), and albedo gives a job 1900 MB per allocated CPU. That is enough
+with `--omp 8` or more, but not with fewer threads: a climate + ice sheet run
+(SICOPOLIS, NH-32KM) peaks at about 8 GB, so a 1-thread job is killed out of memory.
+With few threads, request the memory explicitly, e.g.:
+
+```bash
+runme -rs -q 12h --omp 1 -m 10G -o output/test ...
+```
+
+(`-m` needs runme with fesmc/runme#10; before it, use `--sbatch=--mem=10G`.)
+
 ### Running at DKRZ on levante
 
 Load the following modules in your `.bashrc` file in your home directory.

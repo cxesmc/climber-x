@@ -31,10 +31,6 @@ FFTWROOT = fesm-utils/fftw/fftw-serial
 INC_FFTW = -I${FFTWROOT}/include
 LIB_FFTW = -L${FFTWROOT}/lib -lfftw3 -lm
 
-LISROOT = fesm-utils/lis/lis-serial
-INC_LIS = -I${LISROOT}/include
-LIB_LIS = -L${LISROOT}/lib/ -llis
-
 # --- yelmo (ice sheet; used by the FULL build variant)
 YELMOROOT = yelmo
 INC_YELMO = -I${YELMOROOT}/libyelmo/include
@@ -95,10 +91,6 @@ ifeq ($(openmp), 1)
     INC_FFTW = -I${FFTWROOT}/include
     LIB_FFTW = -L${FFTWROOT}/lib -lfftw3_omp -lfftw3 -lm
 
-    LISROOT = fesm-utils/lis/lis-omp
-    INC_LIS = -I${LISROOT}/include
-    LIB_LIS = -L${LISROOT}/lib/ -llis
-
     SHTNSROOT = fesm-utils/SHTns/shtns-omp
     INC_SHTNS = -I${SHTNSROOT}/include
     LIB_SHTNS = -L${SHTNSROOT}/lib -lshtns_omp
@@ -134,7 +126,7 @@ CPPFLAGS_CLIM = $(CPPFLAGS_PP)
 CPPFLAGS_FULL = $(CPPFLAGS_PP) $(CPPFLAGS_EARTH)
 
 FFLAGS_CLIM = $(FFLAGS_BASE) $(INC_NC) $(INC_FESMUTILS) $(INC_FFTW)
-FFLAGS_FULL = $(FFLAGS_BASE) $(INC_NC) $(INC_FESMUTILS) $(INC_LIS) $(INC_YELMO) $(INC_ELSA) $(INC_TRACER) $(INC_FASTHYDRO) $(INC_EARTH) $(INC_FFTW)
+FFLAGS_FULL = $(FFLAGS_BASE) $(INC_NC) $(INC_FESMUTILS) $(INC_YELMO) $(INC_ELSA) $(INC_TRACER) $(INC_FASTHYDRO) $(INC_EARTH) $(INC_FFTW)
 
 # Extra link flags. -Wl,-zmuldefs works around duplicate symbols in the static
 # deps (the default on Linux). A machine fragment disables it with
@@ -146,4 +138,4 @@ LFLAGS_CLIM = $(LIB_NC) $(LIB_FESMUTILS) $(LIB_FFTW) $(LFLAGS_EXTRA)
 # and fesmutils (static archives resolve left-to-right, so deps must come after
 # dependents). LIB_EARTH (the selected solid-earth libs, see above) precedes
 # LIB_FESMUTILS, which resolves the coords/ncio symbols VILMA1 and VILMA2 share.
-LFLAGS_FULL = $(LIB_NC) $(LIB_FFTW) $(LIB_LIS) $(LIB_YELMO) $(LIB_ELSA) $(LIB_TRACER) $(LIB_FASTHYDRO) $(LIB_EARTH) $(LIB_FESMUTILS) $(LIB_FFTW) $(LFLAGS_EXTRA)
+LFLAGS_FULL = $(LIB_NC) $(LIB_FFTW) $(LIB_YELMO) $(LIB_ELSA) $(LIB_TRACER) $(LIB_FASTHYDRO) $(LIB_EARTH) $(LIB_FESMUTILS) $(LIB_FFTW) $(LFLAGS_EXTRA)
