@@ -85,6 +85,7 @@ module atm_params
   real(wp) :: hdv_mmc_ref
   real(wp) :: c_mmc_mt        !! weight of the mountain torque in the lower-branch momentum budget of zslp (0 = off)
   integer  :: nsmooth_mtz     !! passes of the meridional 1-2-1 smoothing of the zonal mean mountain torque (0 = off)
+  real(wp) :: c_mmc_mt_max    !! bound of the mountain torque, 0 <= MT/(f M) <= c_mmc_mt_max (<0 = unbounded)
   real(wp) :: pbl             !! relative pressure of the PBL top (p/ps), uniform in latitude
 
   real(wp) :: c_uter_eq
@@ -103,15 +104,13 @@ module atm_params
   real(wp) :: c_aslp_temp_tau
   ! stationary waves: solver, shared by both forcings
   real(wp) :: c_aslp_sw_tau      !! s, Rayleigh damping time scale
-  real(wp) :: c_aslp_sw_umin     !! m/s, minimum zonal mean wind for the wave propagation (also the floor of U_850 in the Froude blocking)
+  real(wp) :: c_aslp_sw_umin     !! m/s, minimum zonal mean wind for the wave propagation
   real(wp) :: c_aslp_sw_lateq    !! deg, no stationary wave SLP equatorward of this latitude
   integer  :: n_aslp_sw          !! maximum zonal wavenumber
   ! stationary waves: topographic forcing
   logical  :: l_aslp_sw_topo     !! topographically forced stationary waves on/off
   real(wp) :: c_aslp_sw_amp_topo !! SLP gain of the topographic response (x rho*f*psi)
   real(wp) :: c_aslp_sw_h        !! m, scale height of the topographic vortex stretching
-  real(wp) :: c_aslp_sw_fr       !! Froude blocking factor (0 = off)
-  real(wp) :: c_aslp_sw_nbv      !! 1/s, Brunt-Vaisala frequency for the Froude blocking
   ! stationary waves: transient-eddy forcing
   logical  :: l_aslp_sw_eddy     !! transient-eddy forced stationary waves on/off
   real(wp) :: c_aslp_sw_amp_eddy !! SLP gain of the transient-eddy response (x rho*f*psi)
@@ -396,6 +395,8 @@ contains
     call nml_read(filename,"atm_par","c_mmc_mt",c_mmc_mt)
     nsmooth_mtz = 1
     call nml_read(filename,"atm_par","nsmooth_mtz",nsmooth_mtz)
+    c_mmc_mt_max = -1._wp
+    call nml_read(filename,"atm_par","c_mmc_mt_max",c_mmc_mt_max)
     call nml_read(filename,"atm_par","c_uter_eq",c_uter_eq)
     call nml_read(filename,"atm_par","i_mass_com",i_mass_com)
     call nml_read(filename,"atm_par","dps_com_topo",dps_com_topo)
@@ -423,8 +424,6 @@ contains
     call nml_read(filename,"atm_par","l_aslp_sw_topo",l_aslp_sw_topo)
     call nml_read(filename,"atm_par","c_aslp_sw_amp_topo",c_aslp_sw_amp_topo)
     call nml_read(filename,"atm_par","c_aslp_sw_h",c_aslp_sw_h)
-    call nml_read(filename,"atm_par","c_aslp_sw_fr",c_aslp_sw_fr)
-    call nml_read(filename,"atm_par","c_aslp_sw_nbv",c_aslp_sw_nbv)
     call nml_read(filename,"atm_par","l_aslp_sw_eddy",l_aslp_sw_eddy)
     call nml_read(filename,"atm_par","c_aslp_sw_amp_eddy",c_aslp_sw_amp_eddy)
     call nml_read(filename,"atm_par","c_aslp_sw_eddy",c_aslp_sw_eddy)
