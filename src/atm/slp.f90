@@ -30,7 +30,7 @@ module slp_mod
   use atm_params, only : ra, p0, hatm, pbl
   use atm_params, only : c_slp_1, c_slp_2, c_aslp_eq_hb, c_aslp_eq_lat0
   use atm_params, only : c_slp_clim_f, c_slp_clim_tau, n_slp_clim_harm
-  use atm_params, only : l_aslp_temp_adv, c_aslp_temp_tau, c_aslp_temp_dT, c_aslp_temp_wtau
+  use atm_params, only : l_aslp_temp_adv, c_aslp_temp_tau
   use atm_params, only : c_aslp_sw_tau, c_aslp_sw_umin, c_aslp_sw_lateq, n_aslp_sw
   use atm_params, only : l_aslp_sw_topo, c_aslp_sw_amp_topo, c_aslp_sw_h, c_aslp_sw_fr, c_aslp_sw_nbv
   use atm_params, only : l_aslp_sw_eddy, c_aslp_sw_amp_eddy, c_aslp_sw_eddy
@@ -61,10 +61,10 @@ contains
   !   Subroutine :  azslp
   !   Purpose    :  compute azonal component of sea level pressure
   ! ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-  subroutine azslp(doy, tlay, htrop, zsa, uz500, u3, frlnd, tsl, eke, &
+  subroutine azslp(doy, tlay, htrop, zsa, uz500, u3, eke, &
       aslp, &
       aslp_temp, aslp_sw_topo, aslp_sw_eddy, &
-      aslp_temp_hcoef, aslp_temp_hacc, aslp_temp_hnday, aslp_temp_hnyr, aslp_temp_lc)
+      aslp_temp_hcoef, aslp_temp_hacc, aslp_temp_hnday, aslp_temp_hnyr)
 
     use, intrinsic :: iso_c_binding 
 
@@ -79,8 +79,6 @@ contains
     real(wp), intent(in   ) :: zsa(:,:)
     real(wp), intent(in   ) :: uz500(:)       !! zonal mean 500 hPa zonal wind for the upstream displacement of aslp_temp
     real(wp), intent(in   ) :: u3(:,:,:)      !! 3D zonal wind, previous step, used if l_aslp_sw_topo or l_aslp_sw_eddy
-    real(wp), intent(in   ) :: frlnd(:,:)     !! land fraction, used only if c_aslp_temp_dT>0
-    real(wp), intent(in   ) :: tsl(:,:)       !! air temperature profile reduced to sea level (K), previous step, used only if c_aslp_temp_dT>0
     real(wp), intent(in   ) :: eke(:,:)       !! m2/s2, eddy kinetic energy for the transient-eddy forcing of the stationary waves, used only if l_aslp_sw_eddy
 
     real(wp), intent(inout) :: aslp(:,:)
@@ -91,7 +89,6 @@ contains
     real(wp), intent(inout) :: aslp_temp_hacc(:,:,:)  !! projection of the current year's aslp_temp on the harmonics
     real(wp), intent(inout) :: aslp_temp_hnday        !! days accumulated in aslp_temp_hacc
     real(wp), intent(inout) :: aslp_temp_hnyr         !! complete years entered into aslp_temp_hcoef
-    real(wp), intent(inout) :: aslp_temp_lc(:)        !! K, time-relaxed land-mean azonal sea level temperature per row (9999 = not initialised)
 
 
     integer :: i, j
@@ -100,10 +97,7 @@ contains
     real(wp) :: rho_sw(jm)
     real(wp) :: htropz(jm)
     real(wp) :: uz500s(jm)
-    real(wp) :: tau_j(jm), clnd(jm), sl, sw, wr, cw
-    real(wp) :: atsl(im,jm)          !! K, azonal air temperature reduced to sea level (tsl), for the land contrast
     real(wp) :: atlay(im,jm)         !! K, azonal sea level-500 hPa layer-mean temperature, drives aslp_temp
-    integer :: jj
     type(C_PTR) :: plan_r2c_temp, plan_c2r_temp
     real(wp) :: aslp_frc(im,jm)
     real(wp) :: weq
@@ -184,54 +178,6 @@ contains
     ! solved in Fourier space, where each zonal wavenumber n is shifted upstream by the
     ! phase angle atan(k*n*uz*c_aslp_temp_tau) and damped by 1/sqrt(1+(k*n*uz*tau)**2).
 
-    ! Weighting of the shift by the land temperature contrast (c_aslp_temp_dT>0). The upstream offset is a
-    ! cold-continent feature: in ERA-Interim (40-75N, analysis/stationary_wave/era_shift_contrast.jl) the SLP is
-    ! 10-20 deg upstream of the azonal temperature from October to March, when the continents are colder
-    ! than the zonal mean, and in phase (or slightly downstream) from May to August, when they are warmer and
-    ! the thermal lows sit on their heating. Per row, tau = c_aslp_temp_tau * min(1, max(0, -C/c_aslp_temp_dT)),
-    ! with C the land-fraction weighted mean of the azonal sea level temperature atsl over the row and its two
-    ! neighbours (weights 1/4,1/2,1/4),
-    ! relaxed in time with c_aslp_temp_wtau (days, azslp is called once per day) so that the weight does not
-    ! follow synoptic atsl and adds no fast feedback. Rows (and neighbours) with less than 5% land get no shift.
-    ! With c_aslp_temp_dT=0 the shift uses the constant c_aslp_temp_tau everywhere.
-    ! The contrast is taken from atsl, the azonal air temperature profile reduced to sea level (40-75N PI land
-    ! DJF -3.5, JJA +2.7 K, close to the ERA t2m behaviour), not from the azonal layer mean atlay that is shifted:
-    ! its land contrast is weak in the model (DJF -0.8, JJA +0.5 K) and has no seasonal cycle at 42.5S (tried
-    ! before as i_aslp_temp_lc=1; both score the same at PI and LGM, output/lcshift2).
-    if (l_aslp_temp_adv) then
-      do j=1,jm
-        atsl(:,j) = tsl(:,j) - sum(tsl(:,j))*aim
-      enddo
-      do j=1,jm
-        sl = 0._wp
-        sw = 0._wp
-        do jj=max(1,j-1),min(jm,j+1)
-          wr = 0.25_wp
-          if (jj.eq.j) wr = 0.5_wp
-          sl = sl + wr*sum(frlnd(:,jj)*atsl(:,jj))
-          sw = sw + wr*sum(frlnd(:,jj))
-        enddo
-        if (sw.gt.0.05_wp*real(im,wp)) then
-          clnd(j) = sl/sw
-        else
-          clnd(j) = 0._wp
-        endif
-      enddo
-      cw = min(1._wp, 1._wp/max(c_aslp_temp_wtau,1._wp))
-      do j=1,jm
-        if (aslp_temp_lc(j).gt.9000._wp) then
-          aslp_temp_lc(j) = clnd(j)
-        else
-          aslp_temp_lc(j) = aslp_temp_lc(j) + cw*(clnd(j)-aslp_temp_lc(j))
-        endif
-        if (c_aslp_temp_dT.gt.0._wp) then
-          tau_j(j) = c_aslp_temp_tau*min(1._wp, max(0._wp, -aslp_temp_lc(j)/c_aslp_temp_dT))
-        else
-          tau_j(j) = c_aslp_temp_tau
-        endif
-      enddo
-    endif
-
     if (l_aslp_temp_adv) then
 
       ! Make forward and backward plans for the FFT
@@ -252,7 +198,7 @@ contains
         ! negative imaginary part = displacement upstream (to the west) for westerly uz
         do i=1,im/2+1
           aslp_temp_fft(i) = aslp_temp_fft(i) &
-            / cmplx(1._dp, -real(k*(i-1)*uz*tau_j(j),dp), dp)
+            / cmplx(1._dp, -real(k*(i-1)*uz*c_aslp_temp_tau,dp), dp)
         enddo
 
         ! backward transform the data

@@ -99,9 +99,6 @@
   n_slp_clim_harm = 4           ! number of annual harmonics of the aslp_temp climatology, used only if c_slp_clim_f<1
   l_aslp_temp_adv = T           ! displace the temperature-related azonal sea level pressure upstream of the sea level temperature anomaly?
   c_aslp_temp_tau = 1.5         ! days, relaxation time scale for the upstream displacement of the temperature-related azonal sea level pressure
-  c_aslp_temp_dT = 2.           ! K, land contrast weighting of the upstream shift: tau = c_aslp_temp_tau*min(1,max(0,-C/c_aslp_temp_dT)), C = land-mean
-                                !   azonal sea level temperature (tsl) of the row (shift only where/when continents are colder than the zonal mean; 0 = constant tau)
-  c_aslp_temp_wtau = 20.        ! days, relaxation time of the land contrast C, used only if c_aslp_temp_dT>0
   ! stationary planetary waves (linear barotropic vorticity equation about the zonal mean ~300 hPa wind, coupled in latitude, one tridiagonal
   ! solve per zonal wavenumber). Two forcings, each solved separately with the same operator: the topography (aslp_sw_topo) and the
   ! transient-eddy vorticity flux (aslp_sw_eddy). Solver parameters, shared by both forcings:
@@ -178,7 +175,7 @@
   c_hrs_1 = 3000.               ! m
   c_hrs_2 = 200.                ! s/m
   c_hrs_3 = 2.4                 ! 
-  c_hrs_4 = 3000.               ! m
+  c_hrs_4 = 3000.               ! m, altitude above sea level where the RH decay ends
   c_hrs_5 = 1000.               ! m
   c_hrs_6 = 0.7                 !
   rh_max_ocn = 0.9              ! maximum relative humidity over ocean/sea ice
@@ -252,8 +249,8 @@
   !-----------------------------------------------------------
   ! cloud fraction parameters
   !-----------------------------------------------------------
-  c_cld_1 = 0.54                !
-  c_cld_2 = 0.54                !
+  c_cld_1 = 0.55                !
+  c_cld_2 = 0.55                !
   c_cld_3 = 160.                ! 1/(m/s), sensitivity of fweff=tanh(c_cld_3*weff) to the effective vertical velocity.
   c_cld_4 = 1.5                 !
   i_cld_low = 4                 ! low cloud scheme: 1=inversion only, 2=*ram, 3=*min(1,q_cld_low/qsat(t2a)), 4=*exp(-max(0,qam-c_cld_8)/c_cld_9)
